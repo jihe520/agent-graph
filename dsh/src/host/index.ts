@@ -4,10 +4,12 @@
  *       POST /api/agent-graph/snapshot              every project
  *       POST /api/agent-graph/watch { revs }        long poll: answers as soon as a project changes, or after 25 s
  *       POST /api/agent-graph/more { key }          load older history for one project
+ *       POST /api/agent-graph/act { key, action, … } run a git quick action the owner clicked (re-checked first)
  *   - Registers the `agentGraphActivity` session projection (current step of every session).
- * Read-only: no git command here writes to a repository.
+ * Only `act` writes to a repository, and only the command the owner chose in the graph's menu,
+ * through dsh's subprocess service like every other git command here.
  */
-import { API_ROOT } from '../shared/protocol.ts'
+import { API_ROOT, type ActRequest } from '../shared/protocol.ts'
 import { activityProjection } from './activity.ts'
 import type { HostContext, HostSession } from './dsh.ts'
 import { GitRunner, resolveGit } from './git.ts'
@@ -40,6 +42,7 @@ export function apply(ctx: HostContext): void {
 
   route(ctx, 'snapshot', async (_body, signal) => ({ projects: await projects.snapshot(signal) }))
   route(ctx, 'watch', (body, signal) => projects.watch(readRevs(body), signal))
+  route(ctx, 'act', (body, signal) => projects.act(readAct(body), signal))
   route(ctx, 'more', async (body, signal) => {
     const key = (body as { key?: unknown } | null)?.key
     if (typeof key !== 'string') throw new BadRequest('more needs a project key')
@@ -88,6 +91,27 @@ function sessionDirs(ctx: HostContext, session: HostSession): string[] {
     // A session that has no working directory yet works where it started.
   }
   return dirs
+}
+
+const ACTIONS = new Set(['commit', 'push', 'merge', 'rebase', 'remove-worktree', 'delete-branch'])
+
+function readAct(body: unknown): ActRequest {
+  const value = (body ?? {}) as Record<string, unknown>
+  const facts = (value.facts ?? {}) as Record<string, unknown>
+  if (typeof value.key !== 'string' || typeof value.branch !== 'string' || typeof value.action !== 'string' || !ACTIONS.has(value.action)) {
+    throw new BadRequest('act needs a project key, a branch and a known action')
+  }
+  if (value.message !== undefined && typeof value.message !== 'string') throw new BadRequest('message must be a string')
+  return {
+    key: value.key,
+    branch: value.branch,
+    action: value.action as ActRequest['action'],
+    ...(typeof value.message === 'string' ? { message: value.message } : {}),
+    facts: {
+      writing: typeof facts.writing === 'number' ? facts.writing : 0,
+      trunkWriting: typeof facts.trunkWriting === 'number' ? facts.trunkWriting : 0,
+    },
+  }
 }
 
 function readRevs(body: unknown): Record<string, number> {

@@ -15,12 +15,20 @@ English below.
 - 点会话，右侧分栏打开 dsh 原生的对话界面，graph 保持可见；「在主界面打开」切回 dsh 的会话视图。
 - 标题栏：项目切换和并排、「n 等你 / n 完成 / n 运行中」点一下跳到下一个、按模型筛选、着色方式（按模型 / 按分支）。
 - 定位提交：在标题栏的「定位提交」里粘贴 sha 回车；或者在任意对话里选中一个 sha，在选区上右键，选「在 Agent Graph 中定位」。
+- git 快捷操作：右键 worktree 行、会话行或带分支标签的提交行，打开这个分支的菜单：提交、推送、合并到 main、变基到 main、移除 worktree、删除分支（没有 worktree 时）。
+  - 每一项要么显示将要执行的 git 命令，要么置灰并写明最根本的原因（比如「有 agent 还在写」「有未提交的改动」「已经基于最新的 main」）。
+  - 提交前可以改提交信息，默认是这个 worktree 里会话的任务标题；有新文件时先 `git add -A`。
+  - 移除 worktree、删除分支、强制推送要再点一次确认。
+  - 点击时 host 会重新读一遍仓库再判断，条件变了就不执行并显示新原因；合并或变基冲突会自动 `--abort`，仓库保持原样。执行后提示结果和实际执行的命令。
+  - 完成的会话所在 worktree 的第一行带「合并」按钮，已合并的 worktree 带「移除 worktree」按钮，规则同菜单。合并即视为验收，该 worktree 里的会话不再算「完成」。
 
 dsh 只运行自己的 agent，所以 DESIGN.md 里的「harness」在这里对应会话所用的模型系列（DeepSeek、Claude、GPT、GLM、Kimi、Qwen 等），各有颜色和字母头像。
 
 ## 读什么、写什么
 
-- 在你的 workspace 目录里执行只读的 git 命令：`worktree list`、`for-each-ref`、`log`、`diff HEAD --shortstat`、`ls-files --others`。不写仓库，不向别处发送数据。
+- 平时只在你的 workspace 目录里执行只读的 git 命令：`worktree list`、`for-each-ref`、`log`、`diff HEAD --shortstat`、`ls-files --others`、`remote`。
+- 只有你在菜单或行按钮上选的操作才会写仓库，命令和它在菜单里显示的完全一样，经 dsh 的子进程服务执行（和 agent 用的是同一个执行通道）。git hooks 照常运行。
+- 不向别处发送数据（推送到你配置的远程仓库除外）。
 - 注册一个会话 projection（`agentGraphActivity`），记录每个会话本轮的开始时间、最近一次工具调用和最后一条回复的首句。
 - 浏览器 localStorage 里存视图偏好和「看过」记录（用来判断「完成」）。
 
@@ -39,7 +47,6 @@ dsh plugin --profile web add ./     # 或者在 dsh 的「插件 → 添加插�
 
 ## 还没做
 
-- git 快捷操作（提交、推送、合并、变基、移除 worktree、删除分支）
 - 子 agent 行、点击分支行聚焦、图例、入场动画
 - 提交归属只看 git 作者和 `Co-authored-by`，dsh agent 自己的提交还认不出来
 - 对话里的提交不能直接点：dsh 自己渲染对话，只能通过「选中 + 右键」或标题栏的输入框定位
@@ -62,5 +69,6 @@ A DeepSeek Harness plugin that makes the git graph the main view: every session 
 - Allow or reject a pending request right on the row. Click a session to open dsh's own conversation beside the graph.
 - Status chips jump to the next waiting / done / running session; filter by model; color lanes by model or by branch.
 - Locate a commit: paste its sha into **Find commit**, or select a sha in any conversation, right-click the selection, and choose **Show in Agent graph**.
+- Git quick actions: right-click a worktree, a session or a branch label to commit, push, merge into main, rebase onto main, remove the worktree or delete the branch. Unavailable actions say why; available ones show the command they will run; destructive ones ask for a second click; the Host checks again before running anything and aborts a conflicting merge or rebase.
 
-It runs read-only git commands in your workspace directories and sends nothing elsewhere. Requires dsh 0.2.2-rc.5 or a later 0.2.x and git. Install with `pnpm install && pnpm build && dsh plugin --profile web add ./` from this directory.
+Outside the actions you pick, it only runs read-only git commands in your workspace directories, and it sends nothing elsewhere. Requires dsh 0.2.2-rc.5 or a later 0.2.x and git. Install with `pnpm install && pnpm build && dsh plugin --profile web add ./` from this directory.

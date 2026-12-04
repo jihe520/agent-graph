@@ -1,17 +1,23 @@
 /** One project's column: its header, the lanes, and the rows beside them. */
 import { useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
 import { isSyntheticLane, laneLabel } from '../shared/lanes.ts'
+import type { ActionKind, Note } from '../shared/actions.ts'
 import type { CommitInfo } from '../shared/protocol.ts'
 import { isApproval, type PendingApproval, type Translate } from './dsh.ts'
 import { age, displayPath, elapsed, shortSha } from './format.ts'
 import { edgesOf, laneX, layoutProject, PAD, LANE_W, ROW_H, type AgentRow, type CommitRow, type Layout, type WorktreeRow } from './layout.ts'
 import { AgentBead, CommitDot, FolderIcon, RepoIcon, seriesColor, VendorAvatar, WorktreeMark } from './marks.tsx'
+import { actionsFor, noteText } from './menu.tsx'
 import type { AgentView, ProjectView, WorktreeView } from './model.ts'
 import type { Prefs } from './prefs.ts'
 import { UNKNOWN_VENDOR, vendorOf, type Vendor } from './vendor.ts'
 
 export interface ProjectActions {
   openAgent(sessionId: string): void
+  /** Open the git menu for a branch at the pointer. */
+  openMenu(key: string, branch: string, x: number, y: number): void
+  /** Run a git quick action directly (the row buttons). */
+  run(key: string, kind: ActionKind, branch: string, message?: string): Promise<{ refused?: Note } | void>
   answer(agent: AgentView, outcome: 'allowed-once' | 'rejected'): Promise<void>
   more(key: string): Promise<void>
   focusProject(key: string): void
@@ -64,11 +70,11 @@ export function ProjectColumn({ view, prefs, compact, t, now, selected, flash, a
           <div className="ag-band" style={{ height: layout.bandBottom }} onPointerEnter={() => setHolding(true)} onPointerLeave={() => setHolding(false)}>
             {layout.rows.slice(0, layout.bandCount).map((row) => {
               const style = { top: row.y - row.height / 2, height: row.height, paddingLeft: gx }
-              if (row.kind === 'wt') return <WorktreeLine key={row.key} row={row} style={style} t={t} trunk={view.trunk} color={colors.lane(row.lane)} />
+              if (row.kind === 'wt') return <WorktreeLine key={row.key} row={row} style={style} t={t} view={view} color={colors.lane(row.lane)} actions={actions} />
               if (row.kind !== 'agent') return null
               return (
                 <AgentLine
-                  key={row.key} row={row} style={style} t={t} now={now} actions={actions}
+                  key={row.key} row={row} style={style} t={t} now={now} actions={actions} view={view}
                   selected={selected === row.agent.id} flash={flash === row.key} dim={dimmed.has(row.agent.vendor.id)}
                   showWorktree={!prefs.showWorktrees && row.lead} trunk={view.trunk} laneColor={colors.lane(row.lane)}
                 />
@@ -79,7 +85,7 @@ export function ProjectColumn({ view, prefs, compact, t, now, selected, flash, a
         {layout.rows.slice(layout.bandCount).map((row) => {
           if (row.kind !== 'commit') return null
           const style = { top: row.y - row.height / 2, height: row.height, paddingLeft: gx }
-          return <CommitLine key={row.key} row={row} style={style} t={t} now={now} view={view} colors={colors} flash={flash === row.key} />
+          return <CommitLine key={row.key} row={row} style={style} t={t} now={now} view={view} colors={colors} flash={flash === row.key} actions={actions} />
         })}
         <Lanes layout={layout} width={gx} colors={colors} dimmed={dimmed} view={view} />
       </div>
@@ -229,7 +235,7 @@ type RowStyle = { top: number; height: number; paddingLeft: number }
 function BranchPill({ name, color, worktree, t }: { name: string; color: string; worktree?: string | undefined; t: Translate }) {
   const synthetic = isSyntheticLane(name)
   return (
-    <span className={`ag-pill${synthetic ? ' is-gone' : ''}`} style={{ '--ag-c': color } as CSSProperties}
+    <span className={`ag-pill${synthetic ? ' is-gone' : ''}`} style={{ '--ag-c': color } as CSSProperties} data-branch={synthetic ? undefined : name}
       title={worktree === undefined ? laneLabel(name) : `${laneLabel(name)} · ${t('wt.checkedOut', { name: worktree })}`}>
       {worktree !== undefined && <FolderIcon />}
       <span>{laneLabel(name)}</span>
@@ -237,12 +243,17 @@ function BranchPill({ name, color, worktree, t }: { name: string; color: string;
   )
 }
 
-function WorktreeLine({ row, style, t, trunk, color }: { row: WorktreeRow; style: RowStyle; t: Translate; trunk: string | null; color: string }) {
+function WorktreeLine({ row, style, t, view, color, actions }: { row: WorktreeRow; style: RowStyle; t: Translate; view: ProjectView; color: string; actions: ProjectActions }) {
   const { wt } = row
+  const trunk = view.trunk
+  const branch = wt.branch?.name
   const behind = wt.branch !== null && wt.branch.name !== trunk && !wt.merged ? wt.branch.behind : 0
   const unpushed = wt.branch?.upstream !== null && wt.branch !== null ? wt.branch.upstreamAhead : 0
   return (
-    <div className={`ag-row ag-row-wt${wt.merged ? ' is-merged' : ''}`} style={style} data-row={row.key}>
+    <div
+      className={`ag-row ag-row-wt${wt.merged ? ' is-merged' : ''}`} style={style} data-row={row.key}
+      onContextMenu={branch === undefined ? undefined : (event) => { event.preventDefault(); actions.openMenu(view.key, branch, event.clientX, event.clientY) }}
+    >
       <span className="ag-wt-name" title={wt.path}>{wt.name}</span>
       {wt.primary && <span className="ag-tag">{t('wt.primary')}</span>}
       {wt.branch !== null
@@ -252,7 +263,40 @@ function WorktreeLine({ row, style, t, trunk, color }: { row: WorktreeRow; style
       {unpushed > 0 && <span className="ag-behind" title={t('wt.unpushed', { count: unpushed })}>↑{unpushed}</span>}
       <span className="ag-spacer" />
       <WorktreeStatus wt={wt} t={t} trunk={trunk} />
+      {/* A merged worktree has done its job; DESIGN.md puts its removal on the row. */}
+      {wt.merged && branch !== undefined && <RowAction t={t} view={view} branch={branch} kind="remove-worktree" actions={actions} />}
     </div>
+  )
+}
+
+/** A quick action as a button on a row: same rules, reasons and confirmation as the menu. */
+function RowAction({ t, view, branch, kind, actions }: { t: Translate; view: ProjectView; branch: string; kind: ActionKind; actions: ProjectActions }) {
+  const state = useMemo(() => actionsFor(view, branch).find(a => a.kind === kind), [view, branch, kind])
+  const [armed, setArmed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [refused, setRefused] = useState<Note | null>(null)
+  if (state === undefined) return null
+  const reason = refused ?? state.reason
+  const label = t(`git.short.${kind}`, { trunk: view.trunk ?? 'main' })
+  return (
+    <button
+      type="button" className={`ag-btn${armed ? ' is-armed' : ''}`} disabled={!state.available || busy || refused !== null}
+      title={reason !== undefined ? noteText(t, reason) : noteText(t, state.hint)}
+      onClick={(event) => {
+        event.stopPropagation()
+        if (state.confirm && !armed) {
+          setArmed(true)
+          setTimeout(() => setArmed(false), 4_000)
+          return
+        }
+        setBusy(true)
+        actions.run(view.key, kind, branch).then((outcome) => {
+          if (outcome?.refused !== undefined) setRefused(outcome.refused)
+        }).finally(() => setBusy(false))
+      }}
+    >
+      {busy ? t('git.running') : armed ? t('git.confirmShort') : label}
+    </button>
   )
 }
 
@@ -283,6 +327,7 @@ interface AgentLineProps {
   t: Translate
   now: number
   actions: ProjectActions
+  view: ProjectView
   selected: boolean
   flash: boolean
   dim: boolean
@@ -291,14 +336,17 @@ interface AgentLineProps {
   laneColor: string
 }
 
-function AgentLine({ row, style, t, now, actions, selected, flash, dim, showWorktree, trunk, laneColor }: AgentLineProps) {
+function AgentLine({ row, style, t, now, actions, view, selected, flash, dim, showWorktree, trunk, laneColor }: AgentLineProps) {
   const { agent, wt } = row
   const stateLabel = agent.failed ? t('state.failed') : t(`state.${agent.state}`)
   const time = agent.since === null ? '' : agent.state === 'running' || agent.state === 'waiting' ? elapsed(t, now - agent.since) : age(t, agent.since, now)
   const className = `ag-row ag-row-agent is-${agent.state}${agent.failed ? ' is-failed' : ''}${showWorktree ? ' is-group' : ''}${selected ? ' is-selected' : ''}${flash ? ' is-flash' : ''}${dim ? ' ag-dim' : ''}`
   // The whole row opens the conversation for the pointer; the title is the keyboard and screen-reader control.
   return (
-    <div className={className} style={style} data-row={row.key} onClick={() => actions.openAgent(agent.id)}>
+    <div
+      className={className} style={style} data-row={row.key} onClick={() => actions.openAgent(agent.id)}
+      onContextMenu={wt.branch === null ? undefined : (event) => { event.preventDefault(); actions.openMenu(view.key, wt.branch?.name ?? '', event.clientX, event.clientY) }}
+    >
       <div className="ag-line">
         <span className="ag-vendor" style={{ color: seriesColor(agent.vendor.series) }} title={agent.model ?? undefined}>{agent.vendor.name}</span>
         {agent.role !== null && <span className="ag-tag">{agent.role}</span>}
@@ -319,6 +367,10 @@ function AgentLine({ row, style, t, now, actions, selected, flash, dim, showWork
       </div>
       <div className="ag-line ag-line-2">
         <AgentDetail agent={agent} t={t} now={now} actions={actions} />
+        {/* The first agent of a worktree finishing is the moment to merge (DESIGN.md "行"). */}
+        {row.lead && agent.state === 'done' && !agent.failed && wt.branch !== null && wt.branch.name !== trunk && !wt.merged && (
+          <><span className="ag-spacer" /><RowAction t={t} view={view} branch={wt.branch.name} kind="merge" actions={actions} /></>
+        )}
       </div>
     </div>
   )
@@ -380,7 +432,7 @@ function AgentDetail({ agent, t, now, actions }: { agent: AgentView; t: Translat
   )
 }
 
-function CommitLine({ row, style, t, now, view, colors, flash }: { row: CommitRow; style: RowStyle; t: Translate; now: number; view: ProjectView; colors: LaneColors; flash: boolean }) {
+function CommitLine({ row, style, t, now, view, colors, flash, actions }: { row: CommitRow; style: RowStyle; t: Translate; now: number; view: ProjectView; colors: LaneColors; flash: boolean; actions: ProjectActions }) {
   const { commit } = row
   const tips = view.branchTips.get(commit.id) ?? []
   const tags = view.tags.get(commit.id) ?? []
@@ -388,7 +440,17 @@ function CommitLine({ row, style, t, now, view, colors, flash }: { row: CommitRo
   const gone = isSyntheticLane(commit.lane) && !commit.lane.startsWith('~HEAD@') && view.commits.find(c => c.lane === commit.lane) === commit
   const who = colors.author(commit)
   return (
-    <div className={`ag-row ag-row-commit${flash ? ' is-flash' : ''}`} style={style} data-row={row.key}>
+    <div
+      className={`ag-row ag-row-commit${flash ? ' is-flash' : ''}`} style={style} data-row={row.key}
+      onContextMenu={tips.length === 0 ? undefined : (event) => {
+        // The label under the pointer, or the row's first branch label.
+        const pill = (event.target as Element).closest<HTMLElement>('[data-branch]')
+        const branch = pill?.dataset.branch ?? tips[0]
+        if (branch === undefined) return
+        event.preventDefault()
+        actions.openMenu(view.key, branch, event.clientX, event.clientY)
+      }}
+    >
       {tips.map(name => <BranchPill key={name} name={name} color={colors.lane(name)} worktree={view.checkedOut.get(name)} t={t} />)}
       {gone && <BranchPill name={commit.lane} color={colors.lane(commit.lane)} t={t} />}
       {tags.map(tag => <span key={tag} className="ag-tagpill">{tag}</span>)}

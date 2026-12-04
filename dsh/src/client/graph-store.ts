@@ -2,7 +2,7 @@
  * The repositories' graphs, kept current by long-polling the Host while some component is
  * subscribed (that is, while the page is open). Polling stops when the page closes.
  */
-import { API_ROOT, type ProjectGraph, type SnapshotResponse, type WatchResponse } from '../shared/protocol.ts'
+import { API_ROOT, type ActRequest, type ActResponse, type ProjectGraph, type SnapshotResponse, type WatchResponse } from '../shared/protocol.ts'
 import type { Observable } from './dsh.ts'
 
 export interface GraphState {
@@ -14,6 +14,8 @@ export interface GraphState {
 export interface GraphStore extends Observable<GraphState> {
   /** Load older history of one project. */
   more(key: string): Promise<void>
+  /** Run a git quick action; the graph catches up through the watch. */
+  act(request: ActRequest): Promise<ActResponse>
 }
 
 export function createGraphStore(): GraphStore {
@@ -92,6 +94,7 @@ export function createGraphStore(): GraphStore {
         })
       }
     },
+    act: request => call<ActResponse>('act', request),
     async more(key) {
       const { project } = await call<{ project: ProjectGraph | null }>('more', { key })
       if (project === null) return

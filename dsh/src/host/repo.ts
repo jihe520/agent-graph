@@ -38,13 +38,14 @@ interface RefRow {
  */
 export async function readRepo(git: GitRunner, cwd: string, historyLimit: number, signal: AbortSignal): Promise<RepoGraph> {
   const opts = { cwd, signal }
-  const [worktreeOut, refOut, tagOut, userName, userEmail] = await Promise.all([
+  const [worktreeOut, refOut, tagOut, userName, userEmail, remoteOut] = await Promise.all([
     git.ok(['worktree', 'list', '--porcelain', '-z'], opts),
     git.ok(['for-each-ref', '--format=%(refname)%00%(objectname)%00%(committerdate:unix)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(symref)',
       'refs/heads', 'refs/remotes/origin/HEAD'], opts),
     git.ok(['for-each-ref', '--format=%(refname:short)%00%(objectname)%00%(*objectname)', 'refs/tags'], opts),
     git.run(['config', '--get', 'user.name'], opts),
     git.run(['config', '--get', 'user.email'], opts),
+    git.run(['remote'], opts),
   ])
 
   const worktrees = parseWorktrees(worktreeOut)
@@ -140,6 +141,7 @@ export async function readRepo(git: GitRunner, cwd: string, historyLimit: number
       name: userName.exitCode === 0 ? userName.stdout.trim() || null : null,
       email: userEmail.exitCode === 0 ? userEmail.stdout.trim() || null : null,
     },
+    remotes: remoteOut.stdout.split('\n').map(r => r.trim()).filter(Boolean).sort((a, b) => Number(b === 'origin') - Number(a === 'origin')),
   }
 }
 

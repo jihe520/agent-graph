@@ -647,3 +647,128 @@ html[data-platform='darwin'] .ag-head {
   .ag-row.is-flash { animation: none; }
   .ag-halo { opacity: 0.35; }
 }
+
+/* Git quick-action menu: an item, then the command it runs or the reason it cannot. */
+.ag-git-menu {
+  position: fixed;
+  z-index: 20;
+  width: min(440px, calc(100vw - 16px));
+  padding: 6px;
+  border-radius: var(--dsw-radius-lg, 12px);
+  background: var(--dsw-alias-hovercard-bg, var(--dsw-alias-bg-layer-2));
+  box-shadow: var(--dsw-elevation-panel);
+  font-size: 13px;
+}
+
+.ag-git-menu-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 8px 8px;
+  border-bottom: 0.5px solid var(--ag-hairline);
+  margin-bottom: 4px;
+  font-weight: 500;
+}
+
+.ag-git-menu-head .ag-mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-git-empty { margin: 6px 8px; color: var(--dsw-alias-label-tertiary); }
+
+.ag-git-item { border-radius: var(--dsw-radius-sm, 6px); }
+.ag-git-item:has(.ag-menu-action:not(:disabled):hover) { background: var(--dsw-alias-interactive-bg-hover); }
+
+.ag-root .ag-menu-action {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+  padding: 6px 8px 0;
+  text-align: left;
+}
+
+.ag-root .ag-menu-action:disabled { cursor: default; }
+.ag-git-label { flex: none; font-weight: 500; }
+.ag-git-item.is-off .ag-git-label { color: var(--dsw-alias-label-tertiary); }
+.ag-git-item.is-armed .ag-git-label { color: var(--ag-error); }
+
+.ag-git-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.ag-git-item:not(.is-off) .ag-git-hint { color: var(--dsw-alias-label-secondary); }
+
+.ag-git-detail {
+  min-height: 6px;
+  padding: 1px 8px 6px;
+}
+
+.ag-git-detail code {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--ag-mono);
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.ag-git-commit {
+  display: flex;
+  gap: 6px;
+  padding: 0 8px 8px;
+}
+
+.ag-git-commit input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm, 6px);
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-base);
+  box-shadow: inset 0 0 0 0.5px var(--dsw-alias-border-l3);
+}
+
+/* Outcome of a git quick action, bottom right of the page. */
+.ag-toast {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 21;
+  width: min(460px, calc(100vw - 40px));
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-lg, 12px);
+  background: var(--dsw-alias-hovercard-bg, var(--dsw-alias-bg-layer-2));
+  box-shadow: var(--dsw-elevation-panel), inset 3px 0 0 var(--ag-done);
+}
+
+.ag-toast.is-failed { box-shadow: var(--dsw-elevation-panel), inset 3px 0 0 var(--ag-error); }
+.ag-toast-head { display: flex; align-items: center; gap: 8px; }
+.ag-toast-title { flex: 1; font-weight: 500; }
+.ag-toast.is-failed .ag-toast-title { color: var(--ag-error); }
+
+.ag-toast-commands,
+.ag-toast-output {
+  margin: 6px 0 0;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: var(--ag-mono);
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.ag-toast-output { color: var(--dsw-alias-label-tertiary); }
+
+/* A destructive row button waiting for its second click. */
+.ag-btn.is-armed { color: var(--ag-error); box-shadow: inset 0 0 0 1px var(--ag-error); }

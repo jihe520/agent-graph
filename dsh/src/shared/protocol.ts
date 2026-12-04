@@ -51,6 +51,8 @@ export interface RepoGraph {
   more: boolean
   /** Your git identity in this repository, for telling your commits apart. */
   user: { name: string | null; email: string | null }
+  /** Configured remotes, `origin` first when present. */
+  remotes: string[]
 }
 
 export interface WorktreeInfo {
@@ -153,3 +155,29 @@ export function isInside(child: string, parent: string): boolean {
   const base = parent.endsWith('/') ? parent : `${parent}/`
   return child.startsWith(base)
 }
+
+/** Run one git quick action (see shared/actions.ts). */
+export interface ActRequest {
+  key: string
+  action: 'commit' | 'push' | 'merge' | 'rebase' | 'remove-worktree' | 'delete-branch'
+  branch: string
+  message?: string
+  facts: { writing: number; trunkWriting: number }
+}
+
+export interface RanStep {
+  cwd: string
+  args: string[]
+  exitCode: number | null
+  /** The last lines git printed. */
+  output: string
+}
+
+export type ActResponse =
+  /** Every step ran and succeeded. */
+  | { status: 'done'; steps: RanStep[] }
+  /** A step failed; an interrupted merge or rebase was aborted. */
+  | { status: 'failed'; steps: RanStep[]; error: string }
+  /** Checked again with a fresh read and no longer available: nothing ran. */
+  | { status: 'refused'; reason: { key: string; params?: Record<string, string | number> } }
+

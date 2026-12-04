@@ -37,6 +37,7 @@ export function apply(ctx: ClientContext): void {
     locateRetry: () => locate.retry(),
     locateClear: () => locate.clear(),
     locate: sha => locate.request(sha),
+    act: request => graph.act(request),
     // Sessions that have not been loaded since this plugin's projection was registered (or bumped)
     // have no activity yet; reading their projections folds it from the log once.
     hydrate(sessionIds) {

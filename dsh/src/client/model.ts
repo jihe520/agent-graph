@@ -160,6 +160,9 @@ export function buildProject(project: ProjectGraph, inputs: ModelInputs): Projec
 
   const counts: Record<AgentState, number> = { waiting: 0, done: 0, running: 0, idle: 0 }
   for (const wt of worktrees) {
+    // Merging is accepting the work (DESIGN.md: after a merge the worktree's sessions end), so nothing
+    // in a merged worktree is still waiting to be checked.
+    if (wt.merged) wt.agents = wt.agents.map(agent => agent.state === 'done' ? { ...agent, state: 'idle' as const, failed: false } : agent)
     wt.agents.sort((a, b) => STATE_RANK[a.state] - STATE_RANK[b.state] || b.updatedAt - a.updatedAt)
     // Old idle sessions in the main checkout are history, not "now".
     if (wt.primary) {

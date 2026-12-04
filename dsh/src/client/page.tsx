@@ -2,13 +2,16 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import css from './styles.css'
 import type { PendingApproval, RootStandardProps, SelectorHook, Translate } from './dsh.ts'
-import { elapsed, age } from './format.ts'
+import { elapsed, age, displayPath } from './format.ts'
 import type { GraphState } from './graph-store.ts'
-import type { CommitInfo, ProjectGraph } from '../shared/protocol.ts'
+import { commandLine, type ActionKind, type Note } from '../shared/actions.ts'
+import type { ActRequest, ActResponse, CommitInfo, ProjectGraph } from '../shared/protocol.ts'
 import { buildProject, type AgentState, type AgentView, type ProjectView, type WorktreeView } from './model.ts'
 import { seriesColor, VendorAvatar } from './marks.tsx'
 import { commitIdIn, type LocateRequest } from './locate.tsx'
+import { actionLabel, factsFor, GitMenu, type MenuTarget } from './menu.tsx'
 import { CONVERSATION_SLOT } from './pane.tsx'
+import { Toast, type ToastState } from './toast.tsx'
 import type { Prefs } from './prefs.ts'
 import { ProjectColumn, type ProjectActions } from './project.tsx'
 import type { SeenState } from './seen.ts'
@@ -36,6 +39,8 @@ export interface PageActions {
   reasonText(pending: PendingApproval): string
   /** Read the activity of shown sessions that do not have it yet. */
   hydrate(sessionIds: readonly string[]): void
+  /** Run a git quick action on the Host. */
+  act(request: ActRequest): Promise<ActResponse>
 }
 
 export interface PageInjected {
@@ -76,6 +81,8 @@ export function GraphPage(props: PageProps) {
   const [flash, setFlash] = useState<string | null>(null)
   const [pane, setPane] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [menu, setMenu] = useState<MenuTarget | null>(null)
+  const [toast, setToast] = useState<ToastState | null>(null)
   const root = useRef<HTMLDivElement>(null)
   const lastJump = useRef<Partial<Record<AgentState, string>>>({})
   const locateRequest = props.useLocate(state => state)
@@ -113,6 +120,8 @@ export function GraphPage(props: PageProps) {
   const totals = useMemo(() => sumCounts(shown), [shown])
   const vendors = useMemo(() => vendorsOf(views), [views])
   const located = useMemo(() => pane === null ? null : findAgent(views, pane), [views, pane])
+  const viewsRef = useRef(views)
+  viewsRef.current = views
 
   useEffect(() => {
     const unknown = shown.flatMap(view => view.worktrees.flatMap(wt => wt.agents.filter(agent => !agent.known).map(agent => agent.id)))
@@ -174,8 +183,36 @@ export function GraphPage(props: PageProps) {
     root.current?.querySelector(`[data-row="${CSS.escape(`a:${pane}`)}"]`)?.scrollIntoView({ block: 'nearest' })
   }, [pane])
 
+  /**
+   * Run a git quick action and report it with the commands that ran. A refusal (the Host found the
+   * conditions changed) goes back to the menu, which shows the new reason instead of closing.
+   */
+  const runAction = useMemo(() => async (key: string, kind: ActionKind, branch: string, message?: string): Promise<{ refused?: Note } | void> => {
+    const view = viewsRef.current.find(v => v.key === key)
+    if (view === undefined) return { refused: { key: 'reason.gone' } }
+    const label = actionLabel(t, kind, view.trunk)
+    const worktree = view.worktrees.find(wt => wt.branch?.name === branch)?.name ?? ''
+    let response: ActResponse
+    try {
+      response = await actions.act({ key, action: kind, branch, ...(message === undefined ? {} : { message }), facts: factsFor(view, branch) })
+    } catch (error) {
+      setMenu(null)
+      setToast({ id: Date.now(), tone: 'failed', title: t('git.failed', { action: label }), commands: [], output: error instanceof Error ? error.message : String(error) })
+      return undefined
+    }
+    if (response.status === 'refused') return { refused: response.reason }
+    const commands = response.steps.map(step => commandLine(step, displayPath))
+    setMenu(null)
+    setToast(response.status === 'done'
+      ? { id: Date.now(), tone: 'done', title: t(`git.done.${kind}`, { branch, trunk: view.trunk ?? 'main', worktree }), commands }
+      : { id: Date.now(), tone: 'failed', title: t('git.failed', { action: label }), commands, output: response.error })
+    return undefined
+  }, [actions, t])
+
   const projectActions: ProjectActions = useMemo(() => ({
     openAgent: id => setPane(current => current === id ? null : id),
+    openMenu: (key, branch, x, y) => setMenu({ key, branch, x, y }),
+    run: (key, kind, branch, message) => runAction(key, kind, branch, message),
     answer: async (agent, outcome) => {
       const pending = agent.pending as { answer?: (outcome: string) => Promise<void> } | null
       await pending?.answer?.(outcome)
@@ -183,7 +220,8 @@ export function GraphPage(props: PageProps) {
     more: key => actions.more(key),
     focusProject: key => actions.setPrefs({ project: key }),
     reasonText: pending => actions.reasonText(pending),
-  }), [actions])
+  }), [actions, runAction])
+  const menuView = menu === null ? undefined : views.find(view => view.key === menu.key)
 
   /** Open the next agent in a state, cycling through them on repeated clicks. */
   const jump = (state: AgentState): void => {
@@ -289,6 +327,13 @@ export function GraphPage(props: PageProps) {
           </aside>
         )}
       </div>
+      {menu !== null && menuView !== undefined && (
+        <GitMenu
+          t={t} view={menuView} target={menu} onClose={() => setMenu(null)}
+          onRun={(kind, message) => runAction(menu.key, kind, menu.branch, message)}
+        />
+      )}
+      {toast !== null && <Toast key={toast.id} toast={toast} t={t} onClose={() => setToast(null)} />}
     </div>
   )
 }

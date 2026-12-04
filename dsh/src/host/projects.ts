@@ -10,7 +10,8 @@
 import { watch as watchFiles, type FSWatcher } from 'node:fs'
 import { access } from 'node:fs/promises'
 import { basename } from 'node:path'
-import { isInside, WATCH_TIMEOUT_MS, type ProjectGraph, type ProjectProblem, type WatchResponse } from '../shared/protocol.ts'
+import { gitActions } from '../shared/actions.ts'
+import { isInside, WATCH_TIMEOUT_MS, type ActRequest, type ActResponse, type ProjectGraph, type ProjectProblem, type RanStep, type WatchResponse } from '../shared/protocol.ts'
 import type { Workspace } from './dsh.ts'
 import type { GitRunner } from './git.ts'
 import { locateRepo, readRepo, type RepoLocation } from './repo.ts'
@@ -21,6 +22,8 @@ const TICK_MS = 2_500
 const SETTLE_MS = 350
 const HISTORY_STEP = 300
 const HISTORY_MAX = 3_000
+/** Hooks and remotes can be slow; a write command gets longer than a read. */
+const WRITE_TIMEOUT_MS = 120_000
 
 interface Entry {
   key: string
@@ -100,6 +103,40 @@ export class Projects {
     await this.read(entry)
     signal.throwIfAborted()
     return entry.graph
+  }
+
+  /**
+   * Run one git quick action. The menu that asked may be stale, so the action is checked again
+   * against a fresh read of the repository first (DESIGN.md: re-check on click, refuse if changed).
+   * A merge or rebase that fails half way is aborted, leaving the repository as it was.
+   */
+  async act(request: ActRequest, signal: AbortSignal): Promise<ActResponse> {
+    const entry = this.entries.get(request.key)
+    const git = await this.git()
+    if (entry === undefined || entry.location === null) return { status: 'refused', reason: { key: 'reason.gone' } }
+    if (git === null) return { status: 'refused', reason: { key: 'reason.git-unavailable' } }
+    const repo = await readRepo(git, entry.location.toplevel, entry.historyLimit, signal)
+    const action = gitActions({ repo, branch: request.branch, facts: request.facts, ...(request.message === undefined ? {} : { message: request.message }) })
+      .find(candidate => candidate.kind === request.action)
+    if (action === undefined) return { status: 'refused', reason: { key: 'reason.gone' } }
+    if (!action.available) return { status: 'refused', reason: action.reason ?? { key: 'reason.gone' } }
+    const steps: RanStep[] = []
+    try {
+      for (const step of action.steps) {
+        const result = await git.run(step.args, { cwd: step.cwd, signal, timeoutMs: WRITE_TIMEOUT_MS })
+        const output = tail(`${result.stdout}\n${result.stderr}`)
+        steps.push({ cwd: step.cwd, args: step.args, exitCode: result.exitCode, output })
+        if (result.exitCode !== 0) {
+          if (request.action === 'merge' || request.action === 'rebase') {
+            await git.run([request.action, '--abort'], { cwd: step.cwd, signal: this.lifetime }).catch(() => undefined)
+          }
+          return { status: 'failed', steps, error: tail(result.stderr || result.stdout) || `exit ${String(result.exitCode)}` }
+        }
+      }
+      return { status: 'done', steps }
+    } finally {
+      this.soon(entry)
+    }
   }
 
   /** Agent activity happened in these directories: re-read the projects they belong to, soon. */
@@ -278,4 +315,9 @@ async function exists(path: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/** The last few lines of command output. */
+function tail(text: string, lines = 6): string {
+  return text.trim().split('\n').slice(-lines).join('\n')
 }

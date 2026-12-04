@@ -19,6 +19,8 @@ export interface GitOptions {
   signal: AbortSignal
   /** stdout cap in bytes. */
   maxBytes?: number
+  /** Override the runner's timeout, for commands that may run hooks or reach a remote. */
+  timeoutMs?: number
 }
 
 export class GitRunner {
@@ -38,7 +40,8 @@ export class GitRunner {
    * @throws when the command times out, is aborted, or cannot start.
    */
   async run(args: readonly string[], options: GitOptions): Promise<GitResult> {
-    const timeout = AbortSignal.timeout(this.timeoutMs)
+    const limit = options.timeoutMs ?? this.timeoutMs
+    const timeout = AbortSignal.timeout(limit)
     const signal = AbortSignal.any([options.signal, timeout])
     const handle = this.subprocess.spawn({
       argv: [this.executable, '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'color.ui=false', ...args],
@@ -60,7 +63,7 @@ export class GitRunner {
     })
     const outcome = await handle.done
     if (signal.aborted) {
-      throw new Error(`git ${args.join(' ')} ${timeout.aborted ? `timed out after ${this.timeoutMs}ms` : 'was aborted'}`)
+      throw new Error(`git ${args.join(' ')} ${timeout.aborted ? `timed out after ${String(limit)}ms` : 'was aborted'}`)
     }
     const stdout = handle.collected.stdout?.readFrom(0) ?? { text: '', lossy: false }
     const stderr = handle.collected.stderr?.readFrom(0).text ?? ''

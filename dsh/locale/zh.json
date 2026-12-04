@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Agent Graph",
-    "description": "在左侧栏加一个「Agent Graph」页面，打开应用时默认显示它。每个是 git 仓库的 workspace 都画成一张 git graph：上面是各个 worktree 和在里面工作的会话及其实时状态（等你、完成、运行中、空闲），下面是提交历史；会话按所用模型着色。点会话在 graph 旁边打开它的对话，等你批准的请求可以直接在行上允许或拒绝。插件只在你的 workspace 目录里执行只读的 git 命令（worktree list、log、status、diff --shortstat），不向别处发送数据。不想启动时打开，可以在页面的选项菜单里关掉。"
+    "description": "在左侧栏加一个「Agent Graph」页面，打开应用时默认显示它。每个是 git 仓库的 workspace 都画成一张 git graph：上面是各个 worktree 和在里面工作的会话及其实时状态（等你、完成、运行中、空闲），下面是提交历史；会话按所用模型着色。点会话在 graph 旁边打开它的对话，等你批准的请求可以直接在行上允许或拒绝。右键 worktree、会话或分支标签，可以提交、推送、合并、变基、移除 worktree、删除分支：不能做的写明原因，能做的标出将要执行的 git 命令，执行前会重新检查。平时只在你的 workspace 目录里执行只读的 git 命令；只有你在菜单里选的操作才会写仓库。不向别处发送数据。不想启动时打开，可以在页面的选项菜单里关掉。"
   }
 }
