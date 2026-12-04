@@ -1,0 +1,203 @@
+/**
+ * Combine one project's git graph with dsh's sessions into what the page draws: every session
+ * placed on the worktree it works in, with its state, model family, and current step.
+ * Pure: the page recomputes it whenever an input changes.
+ */
+import { basename } from '../shared/path.ts'
+import { isInside, type BranchInfo, type ChangeStat, type CommitInfo, type ProjectGraph, type ProjectProblem, type RepoGraph } from '../shared/protocol.ts'
+import type { PendingInteraction, SessionStatusSnapshot, SessionSummary, WorkspaceSnapshot } from './dsh.ts'
+import type { SeenState } from './seen.ts'
+import { modelLabel, sessionModel, vendorOf, type Vendor } from './vendor.ts'
+
+export type AgentState = 'waiting' | 'done' | 'running' | 'idle'
+
+/** Who needs you first. Worktrees sort by their most urgent agent; 4 is reserved for "only you". */
+export const STATE_RANK: Record<AgentState, number> = { waiting: 0, done: 1, running: 2, idle: 3 }
+const RANK_NO_AGENTS = 5
+const RANK_MERGED = 6
+
+/** Idle sessions in the main checkout are shown only if touched this recently, at most this many. */
+const IDLE_WINDOW_MS = 24 * 60 * 60 * 1000
+const IDLE_IN_PRIMARY = 4
+
+export interface AgentView {
+  id: string
+  title: string
+  state: AgentState
+  /** The last turn ended with an error. */
+  failed: boolean
+  vendor: Vendor
+  model: string | null
+  /** The agent preset, when it is not the default one. */
+  role: string | null
+  /** Running: when the turn started. Done or idle: when the last turn ended. */
+  since: number | null
+  /** The latest tool call of the running turn. */
+  step: { tool: string; detail: string } | null
+  lastEnd: { at: number; reason: string; summary: string | null } | null
+  pending: PendingInteraction | null
+  updatedAt: number
+  /** The activity projection has reached this row (a cold session may not have it until it is read). */
+  known: boolean
+}
+
+export interface WorktreeView {
+  path: string
+  name: string
+  primary: boolean
+  /** Lane key: the checked-out branch, or a synthetic lane for a detached HEAD. */
+  lane: string
+  branch: BranchInfo | null
+  head: string | null
+  changes: ChangeStat | null
+  prunable: boolean
+  merged: boolean
+  agents: AgentView[]
+  rank: number
+}
+
+export interface ProjectView {
+  key: string
+  title: string
+  path: string
+  problem: ProjectProblem | null
+  repo: RepoGraph | null
+  trunk: string | null
+  worktrees: WorktreeView[]
+  commits: readonly CommitInfo[]
+  /** Branch names whose tip is this commit. */
+  branchTips: Map<string, string[]>
+  tags: Map<string, string[]>
+  /** Worktree directory name, by the branch checked out in it. */
+  checkedOut: Map<string, string>
+  counts: Record<AgentState, number>
+}
+
+export interface ModelInputs {
+  sessions: Readonly<Record<string, SessionSummary>>
+  statuses: SessionStatusSnapshot
+  workspaces: WorkspaceSnapshot
+  seen: SeenState
+  now: number
+}
+
+/** Preset ids that mean "no particular role". */
+const DEFAULT_PRESETS = new Set(['default', 'standard', 'general', 'agent'])
+
+export function agentView(summary: SessionSummary, inputs: ModelInputs): AgentView {
+  const status = inputs.statuses.get(summary.id)
+  const values = summary.projectionValues
+  const activity = values?.agentGraphActivity
+  const running = status?.running ?? summary.running
+  const lastEnd = activity?.end == null ? null : { ...activity.end, summary: activity.end.summary ?? null }
+  const seenAt = Math.max(inputs.seen.seen[summary.id] ?? 0, inputs.seen.since)
+  let state: AgentState
+  if (status?.pendingInteraction !== undefined) state = 'waiting'
+  else if (running) state = 'running'
+  else if (status?.completionUnread === true || (lastEnd !== null && lastEnd.at > seenAt)) state = 'done'
+  else state = 'idle'
+  const model = sessionModel(summary)
+  const preset = values?.agentPreset ?? null
+  return {
+    id: summary.id,
+    title: summary.displayTitle,
+    state,
+    failed: state === 'done' && lastEnd?.reason === 'error',
+    vendor: vendorOf(model),
+    model: modelLabel(model),
+    role: preset !== null && !DEFAULT_PRESETS.has(preset) ? preset : null,
+    since: state === 'running' || state === 'waiting' ? activity?.turn?.start ?? null : lastEnd?.at ?? (activity === undefined ? summary.updatedAt : null),
+    // While it waits, the latest tool call is usually the one asking for approval.
+    step: (state === 'running' || state === 'waiting') && activity?.tool != null ? { tool: activity.tool.name, detail: activity.tool.detail } : null,
+    lastEnd,
+    pending: status?.pendingInteraction ?? null,
+    updatedAt: summary.updatedAt,
+    known: activity !== undefined,
+  }
+}
+
+/** Where a session works now: the worktree it entered, else where it started. */
+export function sessionDir(summary: SessionSummary): string | null {
+  return summary.projectionValues?.workingDirectory ?? summary.cwd ?? null
+}
+
+export function buildProject(project: ProjectGraph, inputs: ModelInputs): ProjectView {
+  const repo = project.repo
+  const archived = new Set(inputs.workspaces.archivedSessionIds)
+  const members = new Set(inputs.workspaces.items
+    .filter(ws => project.workspaceIds.includes(ws.workspaceId))
+    .flatMap(ws => ws.sessionIds))
+
+  const worktrees: WorktreeView[] = (repo?.worktrees ?? [{ path: project.path, primary: true, branch: null, head: null, locked: false, prunable: false, changes: null }])
+    .map((wt) => {
+      const branch = wt.branch === null ? null : repo?.branches.find(b => b.name === wt.branch) ?? null
+      return {
+        path: wt.path,
+        name: basename(wt.path),
+        primary: wt.primary,
+        lane: wt.branch ?? (wt.head === null ? '' : `~HEAD@${basename(wt.path)}`),
+        branch,
+        head: wt.head,
+        changes: wt.changes,
+        prunable: wt.prunable,
+        merged: branch?.merged === true,
+        agents: [],
+        rank: RANK_NO_AGENTS,
+      }
+    })
+  // Deepest first, so a worktree nested inside the main checkout wins over it.
+  const byDepth = [...worktrees].sort((a, b) => b.path.length - a.path.length)
+  const primary = worktrees.find(wt => wt.primary) ?? worktrees[0]
+
+  for (const summary of Object.values(inputs.sessions)) {
+    if (summary.origin === 'subagent' || summary.parentId !== undefined || summary.blank || archived.has(summary.id)) continue
+    const dir = sessionDir(summary)
+    let home = dir === null ? undefined : byDepth.find(wt => isInside(dir, wt.path))
+    if (home === undefined && members.has(summary.id)) home = primary
+    if (home === undefined) continue
+    home.agents.push(agentView(summary, inputs))
+  }
+
+  const counts: Record<AgentState, number> = { waiting: 0, done: 0, running: 0, idle: 0 }
+  for (const wt of worktrees) {
+    wt.agents.sort((a, b) => STATE_RANK[a.state] - STATE_RANK[b.state] || b.updatedAt - a.updatedAt)
+    // Old idle sessions in the main checkout are history, not "now".
+    if (wt.primary) {
+      let idle = 0
+      wt.agents = wt.agents.filter(agent => agent.state !== 'idle'
+        || (inputs.now - agent.updatedAt < IDLE_WINDOW_MS && ++idle <= IDLE_IN_PRIMARY))
+    }
+    for (const agent of wt.agents) counts[agent.state]++
+    wt.rank = wt.merged ? RANK_MERGED : wt.agents.length > 0 ? Math.min(...wt.agents.map(a => STATE_RANK[a.state])) : RANK_NO_AGENTS
+  }
+  worktrees.sort((a, b) => a.rank - b.rank || Number(b.primary) - Number(a.primary) || a.path.localeCompare(b.path))
+
+  const branchTips = new Map<string, string[]>()
+  const checkedOut = new Map<string, string>()
+  for (const wt of worktrees) if (wt.branch !== null) checkedOut.set(wt.branch.name, wt.name)
+  for (const branch of repo?.branches ?? []) {
+    const list = branchTips.get(branch.tip) ?? []
+    // Checked-out branches first, the trunk before them.
+    if (branch.name === repo?.trunk) list.unshift(branch.name)
+    else if (checkedOut.has(branch.name)) list.splice(list[0] === repo?.trunk ? 1 : 0, 0, branch.name)
+    else list.push(branch.name)
+    branchTips.set(branch.tip, list)
+  }
+  const tags = new Map<string, string[]>()
+  for (const tag of repo?.tags ?? []) tags.set(tag.target, [...tags.get(tag.target) ?? [], tag.name])
+
+  return {
+    key: project.key,
+    title: project.title,
+    path: project.path,
+    problem: project.problem,
+    repo,
+    trunk: repo?.trunk ?? null,
+    worktrees,
+    commits: repo?.commits ?? [],
+    branchTips,
+    tags,
+    checkedOut,
+    counts,
+  }
+}

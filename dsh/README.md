@@ -1,0 +1,66 @@
+# Agent Graph for DeepSeek Harness
+
+[Agent Graph](https://github.com/jihe520/agent-graph) 在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）上的插件：把 git graph 当作主视图，每个会话挂在它所在的 worktree 上，状态实时可见。设计依据是仓库里的 [DESIGN.md](../DESIGN.md)。
+
+English below.
+
+## 能做什么
+
+- 左侧栏多一个「Agent Graph」页面，打开应用时默认显示它（选项菜单里可以关掉）。
+- 每个是 git 仓库的 workspace 画成一张 graph。同一个仓库的多个 workspace（比如主目录和某个 worktree 目录）合成一张。
+  - 上面「现在」段：每个 worktree 一组，组里是在这个 worktree 工作的会话；需要你的排在最前。
+  - 下面是提交历史：泳道、分支和 tag 标签、合并提交画成空心圈，已删除分支的历史用合并信息还原出名字。
+- 会话状态在头像上：等你（琥珀色、光晕、感叹号）、完成（灰色、绿色对勾）、运行中（模型的颜色、旋转的弧）、空闲（灰色）。运行中的会话显示已用时间和当前在执行的命令；完成的会话显示最后一条回复的首句。
+- 等你批准的请求，在行上直接「拒绝」或「允许一次」，不用打开会话。
+- 点会话，右侧分栏打开 dsh 原生的对话界面，graph 保持可见；「在主界面打开」切回 dsh 的会话视图。
+- 标题栏：项目切换和并排、「n 等你 / n 完成 / n 运行中」点一下跳到下一个、按模型筛选、着色方式（按模型 / 按分支）。
+- 定位提交：在标题栏的「定位提交」里粘贴 sha 回车；或者在任意对话里选中一个 sha，在选区上右键，选「在 Agent Graph 中定位」。
+
+dsh 只运行自己的 agent，所以 DESIGN.md 里的「harness」在这里对应会话所用的模型系列（DeepSeek、Claude、GPT、GLM、Kimi、Qwen 等），各有颜色和字母头像。
+
+## 读什么、写什么
+
+- 在你的 workspace 目录里执行只读的 git 命令：`worktree list`、`for-each-ref`、`log`、`diff HEAD --shortstat`、`ls-files --others`。不写仓库，不向别处发送数据。
+- 注册一个会话 projection（`agentGraphActivity`），记录每个会话本轮的开始时间、最近一次工具调用和最后一条回复的首句。
+- 浏览器 localStorage 里存视图偏好和「看过」记录（用来判断「完成」）。
+
+## 安装
+
+需要 dsh 0.2.2-rc.5 或更高的 0.2.x 版本，以及 git。
+
+```sh
+cd dsh
+pnpm install
+pnpm build
+dsh plugin --profile web add ./     # 或者在 dsh 的「插件 → 添加插件」里选这个目录
+```
+
+移除：`dsh plugin --profile web remove dsh-agent-graph`。
+
+## 还没做
+
+- git 快捷操作（提交、推送、合并、变基、移除 worktree、删除分支）
+- 子 agent 行、点击分支行聚焦、图例、入场动画
+- 提交归属只看 git 作者和 `Co-authored-by`，dsh agent 自己的提交还认不出来
+- 对话里的提交不能直接点：dsh 自己渲染对话，只能通过「选中 + 右键」或标题栏的输入框定位
+
+## 开发
+
+- `pnpm dev`：监听改动并重新构建。浏览器端的改动会热更新；host 端（`src/host`）的改动要重启 dsh。
+- `pnpm typecheck`、`pnpm test`（`node --test`，其中一个测试会在临时目录里建 git 仓库）。
+- 源码：`src/host` 是 Node 端（git 读取、`/api/agent-graph/*` 路由、projection），`src/client` 是浏览器端（React，按 dsh 的规则只用宿主共享的 react 模块和 `--dsw-alias-*` 主题 token），`src/shared` 是两边共用的协议和泳道分配。
+
+---
+
+## English
+
+A DeepSeek Harness plugin that makes the git graph the main view: every session sits on the worktree it works in, with its state live on its avatar. It implements the interaction model in [DESIGN.md](../DESIGN.md).
+
+- Adds an **Agent graph** page to the left sidebar and opens it at startup (turn that off in the page's options menu).
+- One graph per git repository behind your workspaces: worktrees with their sessions on top (whatever needs you first), commit history below.
+- Session states: waiting for you, done, running (with the current command), idle. Done sessions show the first sentence of their final reply.
+- Allow or reject a pending request right on the row. Click a session to open dsh's own conversation beside the graph.
+- Status chips jump to the next waiting / done / running session; filter by model; color lanes by model or by branch.
+- Locate a commit: paste its sha into **Find commit**, or select a sha in any conversation, right-click the selection, and choose **Show in Agent graph**.
+
+It runs read-only git commands in your workspace directories and sends nothing elsewhere. Requires dsh 0.2.2-rc.5 or a later 0.2.x and git. Install with `pnpm install && pnpm build && dsh plugin --profile web add ./` from this directory.

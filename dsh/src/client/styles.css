@@ -1,0 +1,649 @@
+/*
+ * Agent graph styles. Every color comes from dsh's theme tokens (--dsw-alias-*), except the
+ * six-color series for model families and branches, which the theme does not have: those are
+ * categorical data colors, set per theme below (light, then body[data-ds-dark-theme]).
+ */
+.ag-root {
+  --ag-series-1: #2f78d6;
+  --ag-series-2: #d4561c;
+  --ag-series-3: #138a64;
+  --ag-series-4: #6d5ed4;
+  --ag-series-5: #a86500;
+  --ag-series-6: #c2427b;
+  --ag-trunk: var(--dsw-alias-label-tertiary);
+  /* A branch nobody works on, and merged worktrees: halfway between the trunk's gray and the page,
+     so they stay visible in the light theme as well as the dark one. */
+  --ag-quiet: color-mix(in srgb, var(--dsw-alias-label-tertiary) 60%, var(--dsw-alias-bg-base));
+  --ag-retired: var(--ag-quiet);
+  --ag-human: var(--dsw-alias-label-secondary);
+  --ag-other: var(--dsw-alias-label-tertiary);
+  --ag-waiting: var(--dsw-alias-state-warn-primary);
+  --ag-done: var(--dsw-alias-state-success-primary);
+  --ag-error: var(--dsw-alias-state-error-primary);
+  --ag-bg: var(--dsw-alias-bg-base);
+  --ag-band: color-mix(in srgb, var(--dsw-alias-label-primary) 3.5%, var(--dsw-alias-bg-base));
+  --ag-bead-quiet: var(--dsw-alias-label-caption);
+  --ag-on-tone: var(--dsw-alias-label-on-color);
+  /* Text on the amber waiting color needs to be dark in both themes. */
+  --ag-on-waiting: color-mix(in srgb, var(--ag-waiting) 22%, black);
+  --ag-hairline: var(--dsw-alias-border-l2);
+  --ag-mono: var(--dsw-font-markdown-code-font-family, ui-monospace, Menlo, monospace);
+
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  background: var(--ag-bg);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+body[data-ds-dark-theme] .ag-root {
+  --ag-series-1: #4892ed;
+  --ag-series-2: #e8672e;
+  --ag-series-3: #20ab7a;
+  --ag-series-4: #8e7fe6;
+  --ag-series-5: #d17f00;
+  --ag-series-6: #dd6197;
+}
+
+.ag-root button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.ag-root button:focus-visible,
+.ag-root input:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: -2px;
+}
+
+.ag-spacer { flex: 1 1 auto; min-width: 0; }
+.ag-muted { color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
+.ag-dim { opacity: 0.32; }
+
+/* Heading row: title, projects, status summary, filters, view toggles. */
+.ag-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 28px clamp(16px, 3vw, 32px) 14px;
+  border-bottom: 0.5px solid var(--ag-hairline);
+}
+
+/* macOS hiddenInset title bar: keep clear of the window controls, like dsh's own pages. */
+html[data-platform='darwin'] .ag-head {
+  padding-top: calc(28px + var(--dsh-frame-top-clearance, 0px));
+}
+
+.ag-head h1 {
+  margin: 0 6px 0 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ag-projects,
+.ag-summary,
+.ag-filter,
+.ag-seg {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ag-projects button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--dsw-radius-sm, 6px);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.ag-projects button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.ag-projects button[aria-pressed='true'] {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-active);
+  font-weight: 500;
+}
+
+.ag-badge {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  color: var(--ag-on-waiting);
+  background: var(--ag-waiting);
+}
+
+.ag-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dsw-alias-label-tertiary);
+}
+
+.ag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--dsw-radius-sm, 6px);
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+}
+
+.ag-chip:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.ag-chip[aria-pressed='false'] { opacity: 0.45; }
+.ag-chip[aria-pressed='true']:not(.ag-filter .ag-chip) { background: var(--dsw-alias-interactive-bg-active); color: var(--dsw-alias-label-primary); }
+.ag-summary .ag-chip { box-shadow: inset 0 0 0 0.5px var(--dsw-alias-border-l3); }
+.ag-chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-label-tertiary); }
+.ag-chip.is-waiting i { background: var(--ag-waiting); }
+.ag-chip.is-done i { background: var(--ag-done); }
+
+.ag-label { font-size: 12px; color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
+
+.ag-locate-field input {
+  width: 128px;
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm, 6px);
+  font: inherit;
+  font-size: 12px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+  box-shadow: inset 0 0 0 0.5px var(--dsw-alias-border-l3);
+}
+
+.ag-locate-field input::placeholder { color: var(--dsw-alias-label-tertiary); }
+.ag-locate-field input[aria-invalid='true'] { box-shadow: inset 0 0 0 1px var(--ag-error); }
+
+.ag-seg {
+  padding: 2px;
+  border-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.ag-seg button {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--dsw-radius-sm, 6px);
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.ag-seg button[aria-pressed='true'] {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-base);
+  box-shadow: 0 0 0 0.5px var(--ag-hairline);
+}
+
+.ag-options { position: relative; }
+
+.ag-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--dsw-radius-sm, 6px);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.ag-icon-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.ag-icon-btn svg { width: 16px; height: 16px; fill: currentColor; }
+
+.ag-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 5;
+  min-width: 220px;
+  padding: 6px;
+  border-radius: var(--dsw-radius-lg, 12px);
+  background: var(--dsw-alias-hovercard-bg, var(--dsw-alias-bg-layer-2));
+  box-shadow: var(--dsw-elevation-panel);
+}
+
+.ag-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--dsw-radius-sm, 6px);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ag-menu-item:hover { background: var(--dsw-alias-interactive-bg-hover); }
+
+.ag-banner {
+  margin: 0;
+  padding: 6px clamp(16px, 3vw, 32px);
+  font-size: 12px;
+  color: var(--dsw-alias-state-warn-label, var(--dsw-alias-label-secondary));
+  background: var(--dsw-alias-state-warn-tertiary, transparent);
+}
+
+/* Graph and, when a session is open, its conversation beside it. */
+.ag-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.ag-scroll {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+
+.ag-pane {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: clamp(360px, 36vw, 480px);
+  min-height: 0;
+  border-left: 0.5px solid var(--ag-hairline);
+  background: var(--ag-bg);
+}
+
+.ag-pane-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px 10px 16px;
+  border-bottom: 0.5px solid var(--ag-hairline);
+}
+
+.ag-pane-title {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ag-pane-where { font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+.ag-mono { font-family: var(--ag-mono); font-size: 11.5px; }
+
+/* dsh's Conversation fills this box the way it fills a right-sidebar tab. */
+.ag-pane-body {
+  display: flex;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ag-empty {
+  max-width: 560px;
+  margin: 64px auto;
+  padding: 0 24px;
+  text-align: center;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* Projects: one wide column, or several side by side that scroll horizontally. */
+.ag-columns {
+  padding: 16px clamp(16px, 3vw, 32px) 48px;
+}
+
+.ag-columns:not(.is-side-by-side) .ag-project { max-width: 1280px; }
+
+.ag-columns.is-side-by-side {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+  width: max-content;
+  min-width: 100%;
+  box-sizing: border-box;
+}
+
+.ag-columns.is-side-by-side .ag-project { flex: 0 0 auto; width: clamp(420px, 38vw, 600px); }
+
+.ag-project-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 36px;
+  margin-bottom: 6px;
+}
+
+.ag-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ag-project-head .ag-icon { width: 16px; height: 16px; color: var(--dsw-alias-label-secondary); }
+.ag-project-title { font-size: 15px; font-weight: 600; white-space: nowrap; }
+
+/* Truncated from the left, so the end of the path stays visible; <bdi> keeps the path itself left to right. */
+.ag-project-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+  font-family: var(--ag-mono);
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.ag-count { font-size: 12px; color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
+.ag-count.is-waiting { color: var(--dsw-alias-state-warn-label, var(--ag-waiting)); font-weight: 500; }
+.ag-count.is-done { color: var(--ag-done); }
+.ag-count.is-running { color: var(--dsw-alias-label-secondary); }
+
+.ag-problem { margin: 4px 0 12px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+.ag-problem.is-stale { color: var(--ag-error); }
+
+/* The graph: rows absolutely placed at the layout's y, lanes drawn over them. */
+.ag-graph { position: relative; }
+
+.ag-band {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  border-radius: var(--dsw-radius-md, 8px);
+  background: var(--ag-band);
+}
+
+.ag-lanes {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.ag-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-right: 10px;
+  box-sizing: border-box;
+  border-radius: var(--dsw-radius-sm, 6px);
+}
+
+/* Groups in the band are separated by a hairline. */
+.ag-band > .ag-row-wt:not(:first-child),
+.ag-band > .ag-row-agent.is-group:not(:first-child) { box-shadow: inset 0 0.5px 0 var(--ag-hairline); border-radius: 0; }
+
+.ag-row-wt { font-size: 12.5px; }
+.ag-row-wt.is-merged .ag-wt-name { color: var(--dsw-alias-label-tertiary); }
+.ag-wt-name { font-weight: 600; white-space: nowrap; }
+
+.ag-row-agent {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+}
+
+.ag-row-agent:hover { background: var(--dsw-alias-interactive-bg-hover); }
+
+/* Waiting tints its row from the left. */
+.ag-row-agent.is-waiting {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ag-waiting) 16%, transparent), transparent 70%);
+}
+
+/* The open conversation's row: a bar on the left, on top of whatever tint its state gives it. */
+.ag-row-agent.is-selected::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--dsw-alias-brand-primary);
+}
+
+.ag-row-agent.is-selected:not(.is-waiting) { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 9%, transparent); }
+
+/* A row you were sent to: a flash, then a tint that stays until Escape or the next jump. */
+.ag-row.is-flash {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 11%, transparent);
+  animation: ag-flash 1.6s ease-out;
+}
+
+@keyframes ag-flash {
+  0%, 30% { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 24%, transparent); }
+}
+
+.ag-line { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.ag-line-2 { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+
+.ag-vendor { font-weight: 600; font-size: 12.5px; }
+.ag-model { font-size: 11.5px; color: var(--dsw-alias-label-tertiary); }
+
+.ag-state { font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+.ag-state.is-waiting { color: var(--dsw-alias-state-warn-label, var(--ag-waiting)); font-weight: 500; }
+.ag-state.is-done { color: var(--ag-done); }
+.ag-state.is-failed { color: var(--ag-error); }
+.ag-state.is-running { color: var(--dsw-alias-label-secondary); }
+
+.ag-root .ag-title {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-primary);
+}
+
+.ag-root .ag-title:focus-visible { outline-offset: 1px; }
+
+.ag-step,
+.ag-ask {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ag-step-tool { flex: none; font-family: var(--ag-mono); font-size: 11.5px; color: var(--dsw-alias-label-tertiary); }
+.ag-step-detail,
+.ag-ask-reason {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--ag-mono);
+  font-size: 11.5px;
+}
+
+.ag-ask-tool { flex: none; color: var(--dsw-alias-state-warn-label, var(--dsw-alias-label-primary)); font-weight: 500; }
+/* The command being approved keeps its room; the reason gives way first. */
+.ag-ask-command {
+  flex: 0 0 auto;
+  max-width: 62%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--ag-mono);
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-primary);
+}
+.ag-ask-reason { flex: 1 1 0; color: var(--dsw-alias-label-tertiary); }
+
+.ag-summary-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.ag-summary-text.is-done { color: var(--dsw-alias-label-primary); }
+.ag-error { color: var(--ag-error); overflow: hidden; text-overflow: ellipsis; }
+
+.ag-btn {
+  flex: none;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--dsw-radius-sm, 6px);
+  font-size: 12px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.ag-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); }
+/* dsh's primary fill is light in the dark theme and dark in the light one; its text is the inverted label. */
+.ag-btn.is-primary { color: var(--dsw-alias-label-primary-inverted); background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-label-primary)); }
+.ag-btn.is-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover, var(--dsw-alias-brand-primary)); }
+.ag-btn:disabled { opacity: 0.5; cursor: default; }
+
+.ag-tag {
+  flex: none;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--dsw-radius-xs, 4px);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  background: var(--dsw-alias-interactive-bg-hover);
+  white-space: nowrap;
+}
+
+.ag-pill {
+  --ag-c: var(--ag-trunk);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 180px;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  /* Lane colors range from vivid to the dim gray of a branch nobody works on; mix in the text color so every pill stays legible. */
+  color: color-mix(in srgb, var(--ag-c) 70%, var(--dsw-alias-label-primary));
+  background: color-mix(in srgb, var(--ag-c) 14%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--ag-c) 55%, transparent);
+  white-space: nowrap;
+}
+
+.ag-pill span { overflow: hidden; text-overflow: ellipsis; }
+.ag-pill .ag-icon { width: 11px; height: 11px; }
+.ag-pill.is-gone { color: var(--dsw-alias-label-tertiary); background: none; box-shadow: inset 0 0 0 0.5px var(--ag-hairline); }
+
+.ag-tagpill {
+  flex: none;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--dsw-radius-xs, 4px);
+  font-size: 11px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-secondary);
+  box-shadow: inset 0 0 0 0.5px var(--dsw-alias-border-l3);
+}
+
+.ag-behind { flex: none; font-size: 11.5px; color: var(--dsw-alias-label-tertiary); font-family: var(--ag-mono); }
+.ag-wt-status { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.ag-diff { display: inline-flex; gap: 6px; font-family: var(--ag-mono); font-size: 11.5px; }
+.ag-add { color: var(--ag-done); }
+.ag-del { color: var(--ag-error); }
+.ag-untracked { color: var(--dsw-alias-label-tertiary); }
+
+.ag-row-commit { font-size: 12.5px; }
+
+.ag-subject {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.ag-meta { display: inline-flex; flex: none; align-items: center; gap: 8px; }
+.ag-time { min-width: 22px; text-align: right; font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+.ag-sha { font-family: var(--ag-mono); font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+
+.ag-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--ag-on-tone);
+}
+
+.ag-avatar.is-you { color: var(--dsw-alias-bg-base); background: var(--ag-human); }
+.ag-avatar.is-other { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-active); }
+
+.ag-more {
+  display: block;
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border-radius: var(--dsw-radius-sm, 6px);
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.ag-more:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }
+
+/* Agent beads. */
+.ag-bead-mark {
+  fill: var(--ag-on-tone);
+  font-family: var(--dsw-font-family, inherit);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.ag-halo { fill: var(--ag-waiting); animation: ag-halo 1.6s ease-out infinite; }
+.ag-arc { animation: ag-spin 1.1s linear infinite; }
+
+@keyframes ag-halo {
+  from { transform: scale(1); opacity: 0.5; }
+  to { transform: scale(1.9); opacity: 0; }
+}
+
+@keyframes ag-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ag-halo,
+  .ag-arc,
+  .ag-row.is-flash { animation: none; }
+  .ag-halo { opacity: 0.35; }
+}

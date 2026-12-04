@@ -1,0 +1,5 @@
+# One row loads both halves of the package: the Host plugin from "." and, because
+# package.json declares dsh.client, the browser plugin from "./client".
+- insert:
+    - id: agent-graph
+      name: dsh-agent-graph

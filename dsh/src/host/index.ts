@@ -1,0 +1,97 @@
+/**
+ * Host half of dsh-agent-graph.
+ *   - Reads the git repository behind every workspace and serves it to the owner's browser:
+ *       POST /api/agent-graph/snapshot              every project
+ *       POST /api/agent-graph/watch { revs }        long poll: answers as soon as a project changes, or after 25 s
+ *       POST /api/agent-graph/more { key }          load older history for one project
+ *   - Registers the `agentGraphActivity` session projection (current step of every session).
+ * Read-only: no git command here writes to a repository.
+ */
+import { API_ROOT } from '../shared/protocol.ts'
+import { activityProjection } from './activity.ts'
+import type { HostContext, HostSession } from './dsh.ts'
+import { GitRunner, resolveGit } from './git.ts'
+import { Projects } from './projects.ts'
+
+export const name = 'agent-graph'
+export const inject = ['connection', 'subprocess', 'workspaceRegistry', 'sessionProjections']
+
+export function apply(ctx: HostContext): void {
+  const lifetime = new AbortController()
+  ctx.effect(() => () => lifetime.abort(), 'agent-graph: lifetime')
+
+  let runner: Promise<GitRunner | null> | undefined
+  const git = (): Promise<GitRunner | null> => {
+    runner ??= resolveGit(ctx.subprocess, lifetime.signal).then((executable) => {
+      if (executable === null) ctx.logger.warn('agent-graph: git is unavailable; projects show without their graph')
+      return executable === null ? null : new GitRunner(ctx.subprocess, executable)
+    })
+    return runner
+  }
+  const projects = new Projects(git, () => ctx.workspaceRegistry.list(), (...args) => ctx.logger.warn(...args), lifetime.signal)
+
+  Promise.resolve(ctx.sessionProjections.register(activityProjection)).catch((error: unknown) => {
+    ctx.logger.warn('agent-graph: activity projection unavailable:', error)
+  })
+
+  ctx.on('session/event', (session, event) => {
+    if (event.type === 'tool/result' || event.type === 'turn/end') projects.activity(sessionDirs(ctx, session))
+  })
+
+  route(ctx, 'snapshot', async (_body, signal) => ({ projects: await projects.snapshot(signal) }))
+  route(ctx, 'watch', (body, signal) => projects.watch(readRevs(body), signal))
+  route(ctx, 'more', async (body, signal) => {
+    const key = (body as { key?: unknown } | null)?.key
+    if (typeof key !== 'string') throw new BadRequest('more needs a project key')
+    return { project: await projects.more(key, signal) }
+  })
+}
+
+class BadRequest extends Error {}
+
+/** One JSON endpoint. The request is aborted when the browser goes away, which ends a pending watch. */
+function route(ctx: HostContext, endpoint: string, run: (body: unknown, signal: AbortSignal) => Promise<unknown>): void {
+  ctx.connection.fetch.register({
+    path: `${API_ROOT}/${endpoint}`,
+    methods: ['POST'],
+    requestBody: 'buffered',
+    async fetch(request) {
+      let body: unknown
+      try {
+        body = await request.json()
+      } catch {
+        return json(400, { message: 'The request body must be JSON.' })
+      }
+      try {
+        return json(200, await run(body, request.signal))
+      } catch (error) {
+        if (request.signal.aborted) return json(503, { message: 'The request was cancelled.' })
+        const message = error instanceof Error ? error.message : String(error)
+        return json(error instanceof BadRequest ? 400 : 500, { message })
+      }
+    },
+  })
+}
+
+function json(status: number, value: unknown): Response {
+  return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
+}
+
+/** Where a session works: the directory it was started in, and the one it is in now (a worktree it entered). */
+function sessionDirs(ctx: HostContext, session: HostSession): string[] {
+  const dirs = [session.header.cwd]
+  const workingDirectory = ctx.get('workingDirectory') as { get(session: HostSession): string } | undefined
+  try {
+    const current = workingDirectory?.get(session)
+    if (current !== undefined && current !== dirs[0]) dirs.push(current)
+  } catch {
+    // A session that has no working directory yet works where it started.
+  }
+  return dirs
+}
+
+function readRevs(body: unknown): Record<string, number> {
+  const revs = (body as { revs?: unknown } | null)?.revs
+  if (typeof revs !== 'object' || revs === null) return {}
+  return Object.fromEntries(Object.entries(revs).filter((entry): entry is [string, number] => typeof entry[1] === 'number'))
+}

@@ -1,0 +1,281 @@
+/**
+ * The project registry: dsh workspaces grouped by the git repository they belong to, each
+ * repository's graph cached and kept fresh while a page is watching.
+ *
+ * Freshness comes from three sources, all only while some page has asked within ACTIVE_MS:
+ *   - a recursive watch on the repository's common git directory (refs, HEAD, worktrees, index),
+ *   - agent activity reported by the plugin (tool results and finished turns in a project),
+ *   - a slow re-read, for edits made outside dsh (an editor changing files in a worktree).
+ */
+import { watch as watchFiles, type FSWatcher } from 'node:fs'
+import { access } from 'node:fs/promises'
+import { basename } from 'node:path'
+import { isInside, WATCH_TIMEOUT_MS, type ProjectGraph, type ProjectProblem, type WatchResponse } from '../shared/protocol.ts'
+import type { Workspace } from './dsh.ts'
+import type { GitRunner } from './git.ts'
+import { locateRepo, readRepo, type RepoLocation } from './repo.ts'
+
+const ACTIVE_MS = 90_000
+const STALE_MS = 10_000
+const TICK_MS = 2_500
+const SETTLE_MS = 350
+const HISTORY_STEP = 300
+const HISTORY_MAX = 3_000
+
+interface Entry {
+  key: string
+  workspaces: Workspace[]
+  location: RepoLocation | null
+  problem: ProjectProblem | null
+  graph: ProjectGraph | null
+  /** The graph's JSON without its rev, to tell real changes from re-reads. */
+  body: string
+  rev: number
+  dirty: boolean
+  readAt: number
+  reading: Promise<void> | null
+  historyLimit: number
+  watcher: FSWatcher | null
+  settle: ReturnType<typeof setTimeout> | null
+}
+
+export class Projects {
+  private readonly entries = new Map<string, Entry>()
+  private readonly waiters = new Set<() => void>()
+  private revs = 0
+  private activeAt = 0
+  private ticker: ReturnType<typeof setInterval> | null = null
+  private readonly git: () => Promise<GitRunner | null>
+  private readonly workspaces: () => readonly Workspace[]
+  private readonly warn: (...args: unknown[]) => void
+  private readonly lifetime: AbortSignal
+
+  constructor(
+    git: () => Promise<GitRunner | null>,
+    workspaces: () => readonly Workspace[],
+    warn: (...args: unknown[]) => void,
+    lifetime: AbortSignal,
+  ) {
+    this.git = git
+    this.workspaces = workspaces
+    this.warn = warn
+    this.lifetime = lifetime
+    lifetime.addEventListener('abort', () => this.dispose(), { once: true })
+  }
+
+  /** Every project, re-reading the ones that are stale. */
+  async snapshot(signal: AbortSignal): Promise<ProjectGraph[]> {
+    this.touch()
+    await this.sync(signal)
+    await Promise.all([...this.entries.values()].map(entry => entry.graph === null || entry.dirty ? this.read(entry) : undefined))
+    return this.graphs()
+  }
+
+  /**
+   * Answer as soon as some project differs from the caller's revisions, or with nothing after WATCH_TIMEOUT_MS.
+   * @param revs - the caller's revision of each project it has.
+   */
+  async watch(revs: Readonly<Record<string, number>>, signal: AbortSignal): Promise<WatchResponse> {
+    this.touch()
+    await this.sync(signal)
+    for (const entry of this.entries.values()) if (entry.graph === null || entry.dirty) void this.read(entry)
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(WATCH_TIMEOUT_MS)])
+    for (;;) {
+      const graphs = this.graphs()
+      const keys = graphs.map(graph => graph.key)
+      const changed = graphs.filter(graph => revs[graph.key] !== graph.rev)
+      const removed = Object.keys(revs).some(key => !this.entries.has(key))
+      if (changed.length > 0 || removed || deadline.aborted) return { changed, keys }
+      await this.changed(deadline)
+      this.touch()
+    }
+  }
+
+  /** Load older history for one project. */
+  async more(key: string, signal: AbortSignal): Promise<ProjectGraph | null> {
+    const entry = this.entries.get(key)
+    if (entry === undefined) return null
+    entry.historyLimit = Math.min(HISTORY_MAX, entry.historyLimit + HISTORY_STEP)
+    entry.dirty = true
+    await this.read(entry)
+    signal.throwIfAborted()
+    return entry.graph
+  }
+
+  /** Agent activity happened in these directories: re-read the projects they belong to, soon. */
+  activity(dirs: readonly string[]): void {
+    if (Date.now() - this.activeAt > ACTIVE_MS) return
+    for (const entry of this.entries.values()) {
+      const roots = [...entry.workspaces.map(ws => ws.path), ...(entry.graph?.repo?.worktrees.map(wt => wt.path) ?? [])]
+      if (dirs.some(dir => roots.some(root => isInside(dir, root)))) this.soon(entry)
+    }
+  }
+
+  private graphs(): ProjectGraph[] {
+    return [...this.entries.values()].flatMap(entry => entry.graph === null ? [] : [entry.graph])
+  }
+
+  private touch(): void {
+    this.activeAt = Date.now()
+    this.ticker ??= setInterval(() => this.tick(), TICK_MS)
+    for (const entry of this.entries.values()) this.startWatcher(entry)
+  }
+
+  /** Background refresh while active; once idle, stop watching until the next request. */
+  private tick(): void {
+    if (Date.now() - this.activeAt > ACTIVE_MS) {
+      if (this.ticker !== null) clearInterval(this.ticker)
+      this.ticker = null
+      for (const entry of this.entries.values()) this.stopWatcher(entry)
+      return
+    }
+    for (const entry of this.entries.values()) {
+      if (entry.dirty || Date.now() - entry.readAt > STALE_MS) void this.read(entry)
+    }
+  }
+
+  private changed(signal: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      const done = (): void => {
+        this.waiters.delete(done)
+        signal.removeEventListener('abort', done)
+        resolve()
+      }
+      this.waiters.add(done)
+      signal.addEventListener('abort', done, { once: true })
+    })
+  }
+
+  private notify(): void {
+    for (const waiter of [...this.waiters]) waiter()
+  }
+
+  /** Group the current workspaces by repository and reconcile the entries with them. */
+  private async sync(signal: AbortSignal): Promise<void> {
+    const git = await this.git()
+    const groups = new Map<string, { workspaces: Workspace[]; location: RepoLocation | null; problem: ProjectProblem | null }>()
+    await Promise.all(this.workspaces().map(async (workspace) => {
+      let location: RepoLocation | null = null
+      let problem: ProjectProblem | null = null
+      if (!await exists(workspace.path)) problem = { kind: 'missing-dir' }
+      else if (git === null) problem = { kind: 'git-unavailable' }
+      else {
+        location = await locateRepo(git, workspace.path, signal).catch(() => null)
+        if (location === null) problem = { kind: 'not-git' }
+      }
+      const key = location === null ? `ws:${workspace.id}` : location.commonDir
+      const group = groups.get(key) ?? { workspaces: [], location, problem }
+      group.workspaces.push(workspace)
+      groups.set(key, group)
+    }))
+    for (const [key, entry] of this.entries) {
+      if (groups.has(key)) continue
+      this.stopWatcher(entry)
+      this.entries.delete(key)
+    }
+    for (const [key, group] of groups) {
+      const entry = this.entries.get(key)
+      if (entry === undefined) {
+        const created: Entry = {
+          key, ...group, graph: null, body: '', rev: 0, dirty: true, readAt: 0, reading: null,
+          historyLimit: HISTORY_STEP, watcher: null, settle: null,
+        }
+        this.entries.set(key, created)
+        this.startWatcher(created)
+        continue
+      }
+      const ids = (list: readonly Workspace[]): string => list.map(ws => ws.id).sort().join()
+      if (ids(entry.workspaces) !== ids(group.workspaces) || entry.problem?.kind !== group.problem?.kind) entry.dirty = true
+      Object.assign(entry, group)
+    }
+  }
+
+  /** Re-read one project; concurrent calls share the read in flight. */
+  private read(entry: Entry): Promise<void> {
+    entry.reading ??= this.readNow(entry).finally(() => { entry.reading = null })
+    return entry.reading
+  }
+
+  private async readNow(entry: Entry): Promise<void> {
+    entry.dirty = false
+    const workspace = entry.workspaces[0]
+    let graph: Omit<ProjectGraph, 'rev'>
+    const base = { key: entry.key, workspaceIds: entry.workspaces.map(ws => ws.id) }
+    if (entry.location === null || workspace === undefined) {
+      graph = { ...base, title: workspace?.title ?? entry.key, path: workspace?.path ?? '', repo: null, problem: entry.problem }
+    } else {
+      const git = await this.git()
+      try {
+        if (git === null) throw new Error('git is unavailable')
+        const repo = await readRepo(git, entry.location.toplevel, entry.historyLimit, this.lifetime)
+        const main = repo.worktrees.find(wt => wt.primary)?.path ?? entry.location.toplevel
+        graph = { ...base, title: basename(main), path: main, repo, problem: null }
+      } catch (error) {
+        if (this.lifetime.aborted) return
+        this.warn('agent-graph: reading', entry.location.toplevel, 'failed:', error)
+        graph = {
+          ...base, title: workspace.title, path: workspace.path, repo: entry.graph?.repo ?? null,
+          problem: { kind: 'error', message: error instanceof Error ? error.message : String(error) },
+        }
+      }
+    }
+    entry.readAt = Date.now()
+    const body = JSON.stringify(graph)
+    if (body === entry.body && entry.graph !== null) return
+    entry.body = body
+    entry.rev = ++this.revs
+    entry.graph = { ...graph, rev: entry.rev }
+    this.notify()
+  }
+
+  /** Re-read after things settle: git writes several files per operation. */
+  private soon(entry: Entry): void {
+    entry.dirty = true
+    if (entry.settle !== null) clearTimeout(entry.settle)
+    entry.settle = setTimeout(() => {
+      entry.settle = null
+      void this.read(entry)
+    }, SETTLE_MS)
+  }
+
+  private startWatcher(entry: Entry): void {
+    if (entry.watcher !== null || entry.location === null) return
+    try {
+      entry.watcher = watchFiles(entry.location.commonDir, { recursive: true, persistent: false }, (_event, file) => {
+        const name = typeof file === 'string' ? file : ''
+        // Object and reflog writes always come with a ref or index change; the lock files come and go.
+        if (/^(objects|logs)\//.test(name) || name.endsWith('.lock')) return
+        this.soon(entry)
+      })
+      entry.watcher.on('error', () => this.stopWatcher(entry))
+    } catch (error) {
+      // Without a watch, the periodic re-read still notices changes, only later.
+      this.warn('agent-graph: cannot watch', entry.location.commonDir, error)
+      entry.watcher = null
+    }
+  }
+
+  private stopWatcher(entry: Entry): void {
+    entry.watcher?.close()
+    entry.watcher = null
+    if (entry.settle !== null) clearTimeout(entry.settle)
+    entry.settle = null
+  }
+
+  private dispose(): void {
+    if (this.ticker !== null) clearInterval(this.ticker)
+    this.ticker = null
+    for (const entry of this.entries.values()) this.stopWatcher(entry)
+    this.entries.clear()
+    this.notify()
+  }
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await access(path)
+    return true
+  } catch {
+    return false
+  }
+}
