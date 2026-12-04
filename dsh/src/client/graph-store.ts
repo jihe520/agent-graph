@@ -69,8 +69,11 @@ export function createGraphStore(): GraphStore {
       } catch (error) {
         if (signal.aborted) return
         failures++
-        set({ ...state, phase: state.phase === 'ready' ? 'ready' : 'error', error: error instanceof Error ? error.message : String(error) })
-        await sleep(Math.min(15_000, 1_000 * 2 ** Math.min(failures, 4)), signal)
+        // A single dropped long poll is routine (a sleeping laptop, a frozen tab); say something only if it keeps failing.
+        if (failures >= 2 || state.phase !== 'ready') {
+          set({ ...state, phase: state.phase === 'ready' ? 'ready' : 'error', error: error instanceof Error ? error.message : String(error) })
+        }
+        await sleep(failures === 1 ? 500 : Math.min(15_000, 1_000 * 2 ** Math.min(failures, 4)), signal)
       }
     }
   }

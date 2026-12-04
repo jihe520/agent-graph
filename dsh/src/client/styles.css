@@ -415,7 +415,13 @@ html[data-platform='darwin'] .ag-head {
   cursor: pointer;
 }
 
-.ag-row-agent:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.ag-row-agent:hover,
+.ag-row-wt:hover,
+.ag-row-commit:hover { background: var(--dsw-alias-interactive-bg-hover); }
+
+/* Worktree and commit rows focus their branch on click. */
+.ag-row-wt,
+.ag-row-commit { cursor: pointer; }
 
 /* Waiting tints its row from the left. */
 .ag-row-agent.is-waiting {
@@ -799,3 +805,54 @@ html[data-platform='darwin'] .ag-head {
 @media (prefers-reduced-motion: reduce) {
   .ag-subdot-pulse { animation: none; opacity: 0; }
 }
+
+/* Focus: what is not on the focused branch fades. */
+.ag-unfocused { opacity: 0.26; transition: opacity var(--ag-t, 180ms) ease; }
+.ag-row,
+.ag-lanes g,
+.ag-lanes path { transition: opacity 180ms ease; }
+
+/* New rows and marks arrive gently. */
+.ag-row.is-new { animation: ag-enter 320ms cubic-bezier(.22, 1, .36, 1); }
+.ag-pop { animation: ag-pop 360ms cubic-bezier(.22, 1, .36, 1); }
+
+@keyframes ag-enter {
+  from { opacity: 0; transform: translateY(-4px); }
+}
+
+@keyframes ag-pop {
+  from { opacity: 0; transform: scale(0.4); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ag-row.is-new,
+  .ag-pop { animation: none; }
+  .ag-unfocused,
+  .ag-row,
+  .ag-lanes g,
+  .ag-lanes path { transition: none; }
+}
+
+/* Legend: bottom left of the graph. */
+.ag-body { position: relative; }
+
+.ag-legend {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 4;
+  width: 248px;
+  padding: 8px 10px 10px;
+  border-radius: var(--dsw-radius-lg, 12px);
+  background: var(--dsw-alias-hovercard-bg, var(--dsw-alias-bg-layer-2));
+  box-shadow: var(--dsw-elevation-panel);
+  font-size: 12px;
+}
+
+.ag-legend-head { display: flex; align-items: center; justify-content: space-between; font-weight: 500; }
+.ag-legend ul { margin: 4px 0 0; padding: 0; list-style: none; }
+.ag-legend li { display: flex; align-items: center; gap: 6px; min-height: 24px; color: var(--dsw-alias-label-secondary); }
+.ag-legend-mark { flex: none; overflow: visible; }
+.ag-legend-colors { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; padding-top: 6px; border-top: 0.5px solid var(--ag-hairline); }
+.ag-legend-swatch { display: inline-flex; align-items: center; gap: 5px; color: var(--dsw-alias-label-secondary); }
+.ag-legend-swatch i { width: 10px; height: 3px; border-radius: 2px; }

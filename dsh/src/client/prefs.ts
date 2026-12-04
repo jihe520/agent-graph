@@ -8,6 +8,7 @@ export interface Prefs {
   color: 'agent' | 'branch'
   showWorktrees: boolean
   showSubagents: boolean
+  showLegend: boolean
   /** Select the graph when the app starts. */
   openAtStart: boolean
   /** Selected project key, or 'all' for side-by-side columns. */
@@ -16,7 +17,7 @@ export interface Prefs {
   dimmed: readonly string[]
 }
 
-const DEFAULTS: Prefs = { color: 'agent', showWorktrees: true, showSubagents: true, openAtStart: true, project: 'all', dimmed: [] }
+const DEFAULTS: Prefs = { color: 'agent', showWorktrees: true, showSubagents: true, showLegend: false, openAtStart: true, project: 'all', dimmed: [] }
 
 export interface PrefsStore extends Observable<Prefs> {
   set(patch: Partial<Prefs>): void
@@ -50,6 +51,7 @@ function load(): Prefs {
       color: raw.color === 'branch' ? 'branch' : 'agent',
       showWorktrees: raw.showWorktrees !== false,
       showSubagents: raw.showSubagents !== false,
+      showLegend: raw.showLegend === true,
       openAtStart: raw.openAtStart !== false,
       project: typeof raw.project === 'string' ? raw.project : 'all',
       dimmed: Array.isArray(raw.dimmed) ? raw.dimmed.filter((id): id is string => typeof id === 'string') : [],

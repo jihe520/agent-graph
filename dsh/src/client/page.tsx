@@ -9,6 +9,7 @@ import type { ActRequest, ActResponse, CommitInfo, ProjectGraph } from '../share
 import { buildProject, type AgentState, type AgentView, type ProjectView, type WorktreeView } from './model.ts'
 import { seriesColor, VendorAvatar } from './marks.tsx'
 import { commitIdIn, type LocateRequest } from './locate.tsx'
+import { Legend } from './legend.tsx'
 import { actionLabel, factsFor, GitMenu, type MenuTarget } from './menu.tsx'
 import { CONVERSATION_SLOT } from './pane.tsx'
 import { Toast, type ToastState } from './toast.tsx'
@@ -84,6 +85,7 @@ export function GraphPage(props: PageProps) {
   const [pane, setPane] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [menu, setMenu] = useState<MenuTarget | null>(null)
+  const [focus, setFocus] = useState<{ key: string; lane: string } | null>(null)
   const [toast, setToast] = useState<ToastState | null>(null)
   const root = useRef<HTMLDivElement>(null)
   const lastJump = useRef<Partial<Record<AgentState, string>>>({})
@@ -169,16 +171,17 @@ export function GraphPage(props: PageProps) {
     return () => actions.markSeen(pane)
   }, [pane, actions])
 
-  // Escape steps back: menus close themselves, then the pane, then the highlight.
+  // Escape steps back (DESIGN.md): menus close themselves first, then the pane, then the focus, then the highlight.
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
       if (pane !== null && !root.current?.querySelector('.ag-pane')?.contains(document.activeElement)) setPane(null)
+      else if (focus !== null) setFocus(null)
       else setFlash(null)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [pane])
+  }, [pane, focus])
 
   // The selected row stays in view when the pane narrows the graph.
   useEffect(() => {
@@ -215,6 +218,7 @@ export function GraphPage(props: PageProps) {
   const projectActions: ProjectActions = useMemo(() => ({
     openAgent: id => setPane(current => current === id ? null : id),
     openMenu: (key, branch, x, y) => setMenu({ key, branch, x, y }),
+    focus: (key, lane) => setFocus(current => current?.key === key && current.lane === lane ? null : { key, lane }),
     run: (key, kind, branch, message) => runAction(key, kind, branch, message),
     answer: async (agent, outcome) => {
       const pending = agent.pending as { answer?: (outcome: string) => Promise<void> } | null
@@ -254,7 +258,7 @@ export function GraphPage(props: PageProps) {
         {shown.map(view => (
           <ProjectColumn
             key={view.key} view={view} prefs={prefs} compact={sideBySide} t={t} now={now}
-            selected={pane} flash={flash} actions={projectActions}
+            selected={pane} flash={flash} focus={focus?.key === view.key ? focus.lane : null} actions={projectActions}
           />
         ))}
       </div>
@@ -310,13 +314,16 @@ export function GraphPage(props: PageProps) {
         </div>
         <Options t={t} prefs={prefs} setPrefs={actions.setPrefs} />
       </header>
-      {graph.error !== null && graph.projects.length > 0 && <p className="ag-banner">{t('load.failed', { message: graph.error })}</p>}
+      {graph.error !== null && graph.projects.length > 0 && <p className="ag-banner" role="status">{t('load.retrying', { message: graph.error })}</p>}
       {notice !== null && <p className="ag-banner" role="status">{notice}</p>}
       {locateRequest !== null && locateRequest.rounds > 0 && notice === null && (
         <p className="ag-banner" role="status">{t('locate.searching', { sha: locateRequest.sha.slice(0, 7) })}</p>
       )}
       <div className="ag-body">
         <div className="ag-scroll">{body}</div>
+        {prefs.showLegend && (
+          <Legend t={t} vendors={vendors} color={prefs.color} trunk={shown[0]?.trunk ?? 'main'} onClose={() => actions.setPrefs({ showLegend: false })} />
+        )}
         {pane !== null && (
           <aside className="ag-pane" aria-label={located?.agent.title ?? sessions[pane]?.displayTitle ?? ''}>
             <PaneHeader
@@ -489,6 +496,10 @@ function Options({ t, prefs, setPrefs }: { t: Translate; prefs: Prefs; setPrefs:
           <label className="ag-menu-item" role="menuitemcheckbox" aria-checked={prefs.showSubagents}>
             <input type="checkbox" checked={prefs.showSubagents} onChange={event => setPrefs({ showSubagents: event.target.checked })} />
             {t('toggle.subagents')}
+          </label>
+          <label className="ag-menu-item" role="menuitemcheckbox" aria-checked={prefs.showLegend}>
+            <input type="checkbox" checked={prefs.showLegend} onChange={event => setPrefs({ showLegend: event.target.checked })} />
+            {t('toggle.legend')}
           </label>
           <label className="ag-menu-item" role="menuitemcheckbox" aria-checked={prefs.openAtStart}>
             <input type="checkbox" checked={prefs.openAtStart} onChange={event => setPrefs({ openAtStart: event.target.checked })} />
