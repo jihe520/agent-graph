@@ -8,13 +8,14 @@
 
 https://github.com/user-attachments/assets/123cfb00-07ef-4b2b-b531-33635909f158
 
-这个仓库不是一个应用，也不包含可以直接安装的功能实现，只有三样东西：
+这个仓库主要不是一个应用：里面是设计、提示词、原型，外加一个可以直接安装的实现：
 
 | 文件 | 内容 |
 | --- | --- |
 | [DESIGN.md](DESIGN.md) | 设计标准：交互模型、视觉编码、git 操作规则、适配原则 |
 | [PROMPT.md](PROMPT.md) | 标准提示词：不绑定任何 ADE 和技术栈，让 agent 在你的 ADE 里实现这套交互 |
 | [index.html](index.html) | 参考原型：单文件，用示例数据演示全部交互，浏览器直接打开 |
+| [dsh/](dsh/) | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 插件：在真实的仓库和会话上实现这套交互 |
 
 ## 为什么
 
@@ -52,6 +53,10 @@ agent 会先调研你的 ADE，交给你概念映射和实施计划，确认后�
 
 只想看效果的话，直接打开[在线预览](https://jihe520.github.io/agent-graph/)，或者用浏览器打开 index.html。
 
+## DeepSeek Harness 插件
+
+[dsh/](dsh/) 以普通插件的形式把 Agent Graph 带进 DeepSeek Harness（dsh 0.2.2-rc.5 或更高的 0.2.x），不需要 fork。它读取每个 workspace 背后的 git 仓库，把每个 dsh 会话放到它所在的 worktree 上；在 graph 上可以直接批准或拒绝请求，点会话在旁边打开对话。dsh 只运行自己的 agent，所以 harness 这个维度换成了会话所用的模型系列。git 快捷操作还没做。安装方法见 [dsh/README.md](dsh/README.md)。
+
 ## 适配不同的 ADE
 
 提示词不假设宿主的技术栈和叫法，而是让 agent 先把概念对上：
@@ -70,6 +75,7 @@ agent 会先调研你的 ADE，交给你概念映射和实施计划，确认后�
 ## 现状
 
 - 处在探索阶段，设计标准和提示词都还会改。下一步是在 t3code 上跑通提示词，再根据结果修订
+- [dsh/](dsh/) 里的 DeepSeek Harness 插件已经做了只读 graph、会话分栏和就地批准；接下来是 git 快捷操作、子 agent 行和图例
 - 原型里的数据和实时变化都是模拟的；顶栏的「实时」「重置」只服务于原型，不属于交互模型
 - 不做的事：替代 git 客户端（看 diff、解决冲突），重写会话界面（直接复用宿主的）
 
