@@ -65,6 +65,8 @@ interface Located {
   agent: AgentView
   worktree: WorktreeView
   project: ProjectView
+  /** For a subagent: its parent, which the pane can go back to. */
+  parent: { id: string; title: string } | null
 }
 
 export function GraphPage(props: PageProps) {
@@ -124,7 +126,8 @@ export function GraphPage(props: PageProps) {
   viewsRef.current = views
 
   useEffect(() => {
-    const unknown = shown.flatMap(view => view.worktrees.flatMap(wt => wt.agents.filter(agent => !agent.known).map(agent => agent.id)))
+    const unknown = shown.flatMap(view => view.worktrees.flatMap(wt => wt.agents.flatMap(agent => [agent, ...agent.subagents])
+      .filter(agent => !agent.known).map(agent => agent.id)))
     if (unknown.length > 0) actions.hydrate(unknown.slice(0, 24))
   }, [shown, actions])
 
@@ -225,12 +228,16 @@ export function GraphPage(props: PageProps) {
 
   /** Open the next agent in a state, cycling through them on repeated clicks. */
   const jump = (state: AgentState): void => {
-    const agents = shown.flatMap(view => view.worktrees.flatMap(wt => wt.agents.filter(agent => agent.state === state)))
+    // A subagent waiting for you counts; its other states are its parent's business.
+    const agents = shown.flatMap(view => view.worktrees.flatMap(wt => wt.agents.flatMap(agent => [
+      ...(agent.state === state ? [{ id: agent.id, row: `a:${agent.id}` }] : []),
+      ...(state === 'waiting' ? agent.subagents.filter(sub => sub.state === 'waiting').map(sub => ({ id: sub.id, row: `s:${sub.id}` })) : []),
+    ])))
     if (agents.length === 0) return
     const previous = agents.findIndex(agent => agent.id === lastJump.current[state])
-    const next = agents[(previous + 1) % agents.length] as AgentView
+    const next = agents[(previous + 1) % agents.length] as { id: string; row: string }
     lastJump.current[state] = next.id
-    highlight(`a:${next.id}`)
+    highlight(next.row)
     setPane(next.id)
   }
 
@@ -314,7 +321,7 @@ export function GraphPage(props: PageProps) {
           <aside className="ag-pane" aria-label={located?.agent.title ?? sessions[pane]?.displayTitle ?? ''}>
             <PaneHeader
               t={t} now={now} located={located} title={sessions[pane]?.displayTitle ?? pane}
-              onClose={() => setPane(null)}
+              onClose={() => setPane(null)} onBack={id => setPane(id)}
               onOpenMain={() => { actions.openInMain(pane); setPane(null) }}
             />
             <div className="ag-pane-body">
@@ -345,10 +352,11 @@ interface PaneHeaderProps {
   title: string
   onClose: () => void
   onOpenMain: () => void
+  onBack: (sessionId: string) => void
 }
 
 /** Harness, role, state and task; then project, worktree, branch (DESIGN.md "会话侧栏"). */
-function PaneHeader({ t, now, located, title, onClose, onOpenMain }: PaneHeaderProps) {
+function PaneHeader({ t, now, located, title, onClose, onOpenMain, onBack }: PaneHeaderProps) {
   const agent = located?.agent
   const time = agent?.since == null ? '' : agent.state === 'running' || agent.state === 'waiting' ? elapsed(t, now - agent.since) : age(t, agent.since, now)
   return (
@@ -357,6 +365,7 @@ function PaneHeader({ t, now, located, title, onClose, onOpenMain }: PaneHeaderP
         {agent !== undefined && <span className="ag-vendor" style={{ color: seriesColor(agent.vendor.series) }}>{agent.vendor.name}</span>}
         {agent?.model != null && <span className="ag-model">{agent.model}</span>}
         {agent?.role != null && <span className="ag-tag">{agent.role}</span>}
+        {located?.parent != null && <span className="ag-tag">{t('pane.subagent')}</span>}
         {agent !== undefined && (
           <span className={`ag-state is-${agent.failed ? 'failed' : agent.state}`}>
             {agent.failed ? t('state.failed') : t(`state.${agent.state}`)}{time === '' ? '' : ` · ${time}`}
@@ -368,6 +377,11 @@ function PaneHeader({ t, now, located, title, onClose, onOpenMain }: PaneHeaderP
           <svg viewBox="0 0 16 16" aria-hidden><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" fill="none" /></svg>
         </button>
       </div>
+      {located?.parent != null && (
+        <button type="button" className="ag-pane-back" onClick={() => onBack(located.parent?.id ?? '')}>
+          {t('pane.back', { title: located.parent.title })}
+        </button>
+      )}
       <div className="ag-pane-title" title={title}>{agent?.title ?? title}</div>
       {located !== null && (
         <div className="ag-line ag-pane-where">
@@ -428,8 +442,13 @@ function findCommit(projects: readonly ProjectGraph[], sha: string): { project: 
 function findAgent(views: readonly ProjectView[], sessionId: string): Located | null {
   for (const project of views) {
     for (const worktree of project.worktrees) {
-      const agent = worktree.agents.find(a => a.id === sessionId)
-      if (agent !== undefined) return { agent, worktree, project }
+      for (const agent of worktree.agents) {
+        if (agent.id === sessionId) return { agent, worktree, project, parent: null }
+        const sub = agent.subagents.find(s => s.id === sessionId)
+        if (sub === undefined) continue
+        const parent = sub.parentId === agent.id ? agent : agent.subagents.find(s => s.id === sub.parentId) ?? agent
+        return { agent: sub, worktree, project, parent: { id: parent.id, title: parent.title } }
+      }
     }
   }
   return null
@@ -466,6 +485,10 @@ function Options({ t, prefs, setPrefs }: { t: Translate; prefs: Prefs; setPrefs:
           <label className="ag-menu-item" role="menuitemcheckbox" aria-checked={prefs.showWorktrees}>
             <input type="checkbox" checked={prefs.showWorktrees} onChange={event => setPrefs({ showWorktrees: event.target.checked })} />
             {t('toggle.worktrees')}
+          </label>
+          <label className="ag-menu-item" role="menuitemcheckbox" aria-checked={prefs.showSubagents}>
+            <input type="checkbox" checked={prefs.showSubagents} onChange={event => setPrefs({ showSubagents: event.target.checked })} />
+            {t('toggle.subagents')}
           </label>
           <label className="ag-menu-item" role="menuitemcheckbox" aria-checked={prefs.openAtStart}>
             <input type="checkbox" checked={prefs.openAtStart} onChange={event => setPrefs({ openAtStart: event.target.checked })} />

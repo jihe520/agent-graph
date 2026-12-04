@@ -60,6 +60,20 @@ function Badge({ x, y, fill, d, ink = 'var(--ag-on-tone)' }: { x: number; y: num
   )
 }
 
+/** A subagent: a small dot that pulses while it runs and turns into a gray ring when it is done. */
+export function SubagentDot({ x, y, agent, dim }: { x: number; y: number; agent: AgentView; dim: boolean }) {
+  const color = agent.state === 'waiting' ? 'var(--ag-waiting)' : seriesColor(agent.vendor.series)
+  if (agent.state === 'done' || agent.state === 'idle') {
+    return <circle className={dim ? 'ag-dim' : undefined} cx={x} cy={y} r={3.2} fill="var(--ag-band)" stroke="var(--ag-bead-quiet)" strokeWidth={1.4} />
+  }
+  return (
+    <g className={`ag-subdot is-${agent.state}${dim ? ' ag-dim' : ''}`}>
+      <circle className="ag-subdot-pulse" cx={x} cy={y} r={4} fill={color} style={{ transformOrigin: `${String(x)}px ${String(y)}px` }} />
+      <circle cx={x} cy={y} r={3.6} fill={color} />
+    </g>
+  )
+}
+
 /** A letter avatar in HTML, for commit authors and filter chips. */
 export function VendorAvatar({ vendor, size = 16 }: { vendor: Vendor; size?: number }) {
   return (

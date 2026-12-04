@@ -19,6 +19,10 @@ const RANK_MERGED = 6
 /** Idle sessions in the main checkout are shown only if touched this recently, at most this many. */
 const IDLE_WINDOW_MS = 24 * 60 * 60 * 1000
 const IDLE_IN_PRIMARY = 4
+/** Finished subagents stay listed this long; at most this many per parent, this many levels deep. */
+const SUB_WINDOW_MS = 30 * 60 * 1000
+const SUB_LIMIT = 6
+const SUB_DEPTH = 3
 
 export interface AgentView {
   id: string
@@ -39,6 +43,18 @@ export interface AgentView {
   updatedAt: number
   /** The activity projection has reached this row (a cold session may not have it until it is read). */
   known: boolean
+  /** Subagents it spawned, depth first; only top-level agents have them. */
+  subagents: SubagentView[]
+}
+
+export interface SubagentView extends AgentView {
+  parentId: string
+  /** 1 for a direct child. */
+  depth: number
+  /** The name the parent gave it. */
+  label: string
+  /** It works in another worktree than its parent: that worktree's lane, directory name and branch. */
+  elsewhere: { lane: string; name: string; branch: string | null } | null
 }
 
 export interface WorktreeView {
@@ -113,6 +129,7 @@ export function agentView(summary: SessionSummary, inputs: ModelInputs): AgentVi
     pending: status?.pendingInteraction ?? null,
     updatedAt: summary.updatedAt,
     known: activity !== undefined,
+    subagents: [],
   }
 }
 
@@ -149,13 +166,39 @@ export function buildProject(project: ProjectGraph, inputs: ModelInputs): Projec
   const byDepth = [...worktrees].sort((a, b) => b.path.length - a.path.length)
   const primary = worktrees.find(wt => wt.primary) ?? worktrees[0]
 
+  const children = new Map<string, SessionSummary[]>()
+  for (const summary of Object.values(inputs.sessions)) {
+    if (summary.parentId === undefined || archived.has(summary.id)) continue
+    children.set(summary.parentId, [...children.get(summary.parentId) ?? [], summary])
+  }
+  /** Descendants of one agent, depth first: what is at work or just finished. */
+  const subagentsOf = (parentId: string, parentHome: WorktreeView, depth: number): SubagentView[] => {
+    if (depth > SUB_DEPTH) return []
+    const list: SubagentView[] = (children.get(parentId) ?? []).map((summary) => {
+      const dir = sessionDir(summary)
+      const home = dir === null ? undefined : byDepth.find(wt => isInside(dir, wt.path))
+      return {
+        ...agentView(summary, inputs),
+        parentId,
+        depth,
+        label: summary.projectionValues?.subagent?.label ?? summary.displayTitle,
+        elsewhere: home === undefined || home === parentHome ? null : { lane: home.lane, name: home.name, branch: home.branch?.name ?? null },
+      }
+    })
+    return list
+      .filter(sub => sub.state !== 'idle' || inputs.now - (sub.lastEnd?.at ?? sub.updatedAt) < SUB_WINDOW_MS)
+      .sort((a, b) => STATE_RANK[a.state] - STATE_RANK[b.state] || (b.lastEnd?.at ?? b.updatedAt) - (a.lastEnd?.at ?? a.updatedAt))
+      .slice(0, SUB_LIMIT)
+      .flatMap(sub => [sub, ...subagentsOf(sub.id, parentHome, depth + 1)])
+  }
+
   for (const summary of Object.values(inputs.sessions)) {
     if (summary.origin === 'subagent' || summary.parentId !== undefined || summary.blank || archived.has(summary.id)) continue
     const dir = sessionDir(summary)
     let home = dir === null ? undefined : byDepth.find(wt => isInside(dir, wt.path))
     if (home === undefined && members.has(summary.id)) home = primary
     if (home === undefined) continue
-    home.agents.push(agentView(summary, inputs))
+    home.agents.push({ ...agentView(summary, inputs), subagents: subagentsOf(summary.id, home, 1) })
   }
 
   const counts: Record<AgentState, number> = { waiting: 0, done: 0, running: 0, idle: 0 }
@@ -170,8 +213,16 @@ export function buildProject(project: ProjectGraph, inputs: ModelInputs): Projec
       wt.agents = wt.agents.filter(agent => agent.state !== 'idle'
         || (inputs.now - agent.updatedAt < IDLE_WINDOW_MS && ++idle <= IDLE_IN_PRIMARY))
     }
-    for (const agent of wt.agents) counts[agent.state]++
-    wt.rank = wt.merged ? RANK_MERGED : wt.agents.length > 0 ? Math.min(...wt.agents.map(a => STATE_RANK[a.state])) : RANK_NO_AGENTS
+    // A subagent waiting for you needs you as much as its parent would; its other states are the parent's business.
+    let subWaiting = 0
+    for (const agent of wt.agents) {
+      counts[agent.state]++
+      subWaiting += agent.subagents.filter(sub => sub.state === 'waiting').length
+    }
+    counts.waiting += subWaiting
+    wt.rank = wt.merged ? RANK_MERGED
+      : subWaiting > 0 ? STATE_RANK.waiting
+      : wt.agents.length > 0 ? Math.min(...wt.agents.map(a => STATE_RANK[a.state])) : RANK_NO_AGENTS
   }
   worktrees.sort((a, b) => a.rank - b.rank || Number(b.primary) - Number(a.primary) || a.path.localeCompare(b.path))
 

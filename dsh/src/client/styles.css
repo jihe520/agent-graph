@@ -772,3 +772,30 @@ html[data-platform='darwin'] .ag-head {
 
 /* A destructive row button waiting for its second click. */
 .ag-btn.is-armed { color: var(--ag-error); box-shadow: inset 0 0 0 1px var(--ag-error); }
+
+/* Subagent rows: compact, indented under their parent. */
+.ag-row-sub { gap: 6px; font-size: 12px; cursor: pointer; }
+.ag-row-sub:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.ag-row-sub.is-selected { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 9%, transparent); }
+.ag-row-sub.is-waiting { background: linear-gradient(90deg, color-mix(in srgb, var(--ag-waiting) 14%, transparent), transparent 70%); }
+.ag-sub-branch { flex: none; color: var(--dsw-alias-label-dimmed); font-family: var(--ag-mono); }
+.ag-root .ag-sub-name { flex: 0 1 auto; max-width: 40%; color: var(--dsw-alias-label-secondary); }
+.ag-btn.is-small { height: 20px; padding: 0 8px; font-size: 11.5px; }
+
+.ag-subdot-pulse { animation: ag-pulse 1.4s ease-out infinite; }
+
+@keyframes ag-pulse {
+  from { transform: scale(1); opacity: 0.55; }
+  to { transform: scale(2.1); opacity: 0; }
+}
+
+.ag-root .ag-pane-back {
+  align-self: flex-start;
+  padding: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-link, var(--dsw-alias-label-secondary));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ag-subdot-pulse { animation: none; opacity: 0; }
+}

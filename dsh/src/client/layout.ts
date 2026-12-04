@@ -5,9 +5,9 @@
  * fork point to its newest row; lanes whose spans do not overlap share a column.
  */
 import type { CommitInfo } from '../shared/protocol.ts'
-import type { AgentView, ProjectView, WorktreeView } from './model.ts'
+import type { AgentView, ProjectView, SubagentView, WorktreeView } from './model.ts'
 
-export const ROW_H = { wt: 34, agent: 48, commit: 30 } as const
+export const ROW_H = { wt: 34, agent: 48, sub: 28, commit: 30 } as const
 export const BAND_GAP = 14
 export const LANE_W = 18
 export const PAD = 10
@@ -17,8 +17,10 @@ export const RECENT = 6
 interface RowBase { key: string; lane: string; y: number; height: number }
 export type WorktreeRow = RowBase & { kind: 'wt'; wt: WorktreeView }
 export type AgentRow = RowBase & { kind: 'agent'; wt: WorktreeView; agent: AgentView; lead: boolean }
+/** A subagent under its parent; `lane` is its own worktree's when it works elsewhere. */
+export type SubRow = RowBase & { kind: 'sub'; wt: WorktreeView; agent: AgentView; sub: SubagentView }
 export type CommitRow = RowBase & { kind: 'commit'; commit: CommitInfo }
-export type Row = WorktreeRow | AgentRow | CommitRow
+export type Row = WorktreeRow | AgentRow | SubRow | CommitRow
 
 export interface Layout {
   rows: Row[]
@@ -38,6 +40,7 @@ export interface Layout {
 
 export interface LayoutOptions {
   showWorktrees: boolean
+  showSubagents: boolean
   /** End history at the oldest commit something in the band sits on (at least RECENT commits). */
   compact: boolean
 }
@@ -51,6 +54,10 @@ export function layoutProject(view: ProjectView, options: LayoutOptions): Layout
     if (options.showWorktrees) rows.push({ kind: 'wt', key: `wt:${wt.path}`, lane: wt.lane, y: 0, height: ROW_H.wt, wt })
     wt.agents.forEach((agent, i) => {
       rows.push({ kind: 'agent', key: `a:${agent.id}`, lane: wt.lane, y: 0, height: ROW_H.agent, wt, agent, lead: i === 0 })
+      if (!options.showSubagents) return
+      for (const sub of agent.subagents) {
+        rows.push({ kind: 'sub', key: `s:${sub.id}`, lane: sub.elsewhere?.lane ?? wt.lane, y: 0, height: ROW_H.sub, wt, agent, sub })
+      }
     })
   }
   const bandCount = rows.length
@@ -98,6 +105,10 @@ export function layoutProject(view: ProjectView, options: LayoutOptions): Layout
         if (k === 0) touch(row.lane, parent)
         else touch(parentLane, i)
       })
+    } else if (row.kind === 'sub' && row.sub.elsewhere !== null) {
+      // The dotted line from the parent agent runs in the subagent's own lane.
+      const parent = rows.findIndex(r => r.kind === 'agent' && r.agent === row.agent)
+      if (parent >= 0) touch(row.lane, parent)
     } else if (row.wt.head !== null) {
       const head = rowOf.get(row.wt.head)
       if (head !== undefined) touch(row.lane, head)
@@ -150,7 +161,7 @@ export interface Edge {
   d: string
   /** Lane whose color the edge takes. */
   lane: string
-  style: 'solid' | 'dashed'
+  style: 'solid' | 'dashed' | 'dotted'
   /** The edge continues into history below what is shown. */
   open: boolean
 }
@@ -195,8 +206,17 @@ export function edgesOf(layout: Layout, bottom: number): Edge[] {
   // Band: each worktree's rows share its lane; a dashed line drops from the last one to its commit.
   const groups = new Map<WorktreeView, Row[]>()
   for (const row of rows.slice(0, layout.bandCount)) {
-    if (row.kind === 'commit') continue
+    if (row.kind === 'commit' || row.lane !== row.wt.lane) continue
     groups.set(row.wt, [...groups.get(row.wt) ?? [], row])
+  }
+  // A subagent in a worktree of its own hangs off its parent with a dotted line (DESIGN.md "泳道与标记").
+  for (const row of rows.slice(0, layout.bandCount)) {
+    if (row.kind !== 'sub' || row.sub.elsewhere === null) continue
+    const parent = rows.find(r => r.kind === 'agent' && r.agent === row.agent)
+    if (parent === undefined) continue
+    const xa = x(parent.lane) + 12
+    const xs = x(row.lane)
+    edges.push({ key: `${row.key}~parent`, d: `M${xa} ${parent.y}C${xs} ${parent.y} ${xs} ${parent.y} ${xs} ${row.y - 5}`, lane: row.lane, style: 'dotted', open: false })
   }
   for (const [wt, list] of groups) {
     const lx = x(wt.lane)

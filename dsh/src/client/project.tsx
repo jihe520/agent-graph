@@ -5,8 +5,8 @@ import type { ActionKind, Note } from '../shared/actions.ts'
 import type { CommitInfo } from '../shared/protocol.ts'
 import { isApproval, type PendingApproval, type Translate } from './dsh.ts'
 import { age, displayPath, elapsed, shortSha } from './format.ts'
-import { edgesOf, laneX, layoutProject, PAD, LANE_W, ROW_H, type AgentRow, type CommitRow, type Layout, type WorktreeRow } from './layout.ts'
-import { AgentBead, CommitDot, FolderIcon, RepoIcon, seriesColor, VendorAvatar, WorktreeMark } from './marks.tsx'
+import { edgesOf, laneX, layoutProject, PAD, LANE_W, ROW_H, type AgentRow, type CommitRow, type Layout, type SubRow, type WorktreeRow } from './layout.ts'
+import { AgentBead, CommitDot, FolderIcon, RepoIcon, seriesColor, SubagentDot, VendorAvatar, WorktreeMark } from './marks.tsx'
 import { actionsFor, noteText } from './menu.tsx'
 import type { AgentView, ProjectView, WorktreeView } from './model.ts'
 import type { Prefs } from './prefs.ts'
@@ -41,7 +41,10 @@ export function ProjectColumn({ view, prefs, compact, t, now, selected, flash, a
   // slide away under it after an approval or a state change; the band re-sorts once it leaves.
   const [holding, setHolding] = useState(false)
   const held = useHeldOrder(view, holding)
-  const layout = useMemo(() => layoutProject(held, { showWorktrees: prefs.showWorktrees, compact }), [held, prefs.showWorktrees, compact])
+  const layout = useMemo(
+    () => layoutProject(held, { showWorktrees: prefs.showWorktrees, showSubagents: prefs.showSubagents, compact }),
+    [held, prefs.showWorktrees, prefs.showSubagents, compact],
+  )
   // Lane width only grows while the page is open, so the column does not jump as lanes come and go.
   const widest = useRef(0)
   widest.current = Math.max(widest.current, layout.lanes)
@@ -71,6 +74,14 @@ export function ProjectColumn({ view, prefs, compact, t, now, selected, flash, a
             {layout.rows.slice(0, layout.bandCount).map((row) => {
               const style = { top: row.y - row.height / 2, height: row.height, paddingLeft: gx }
               if (row.kind === 'wt') return <WorktreeLine key={row.key} row={row} style={style} t={t} view={view} color={colors.lane(row.lane)} actions={actions} />
+              if (row.kind === 'sub') {
+                return (
+                  <SubagentLine
+                    key={row.key} row={row} style={style} t={t} now={now} actions={actions}
+                    selected={selected === row.sub.id} flash={flash === row.key} dim={dimmed.has(row.sub.vendor.id)} color={colors.lane(row.lane)}
+                  />
+                )
+              }
               if (row.kind !== 'agent') return null
               return (
                 <AgentLine
@@ -215,7 +226,7 @@ function Lanes({ layout, width, colors, dimmed, view }: { layout: Layout; width:
         {edges.map(edge => (
           <path
             key={edge.key} d={edge.d} stroke={colors.lane(edge.lane)} className={laneDim(edge.lane) ? 'ag-dim' : undefined}
-            strokeDasharray={edge.style === 'dashed' ? '2 5' : undefined} mask={edge.open ? `url(#${fadeId}-mask)` : undefined}
+            strokeDasharray={edge.style === 'dashed' ? '2 5' : edge.style === 'dotted' ? '1 4' : undefined} mask={edge.open ? `url(#${fadeId}-mask)` : undefined}
           />
         ))}
       </g>
@@ -224,6 +235,7 @@ function Lanes({ layout, width, colors, dimmed, view }: { layout: Layout; width:
           return <CommitDot key={row.key} x={x(row.lane)} y={row.y} color={colors.commit(row.commit)} merge={row.commit.parents.length > 1} dim={laneDim(row.lane)} />
         }
         if (row.kind === 'wt') return <WorktreeMark key={row.key} x={x(row.lane)} y={row.y} color={row.wt.merged ? 'var(--ag-retired)' : colors.lane(row.lane)} />
+        if (row.kind === 'sub') return <SubagentDot key={row.key} x={x(row.lane)} y={row.y} agent={row.sub} dim={dimmed.has(row.sub.vendor.id)} />
         return <AgentBead key={row.key} x={x(row.lane)} y={row.y} agent={row.agent} lead={row.lead} dim={dimmed.has(row.agent.vendor.id)} />
       })}
     </svg>
@@ -465,6 +477,70 @@ function CommitLine({ row, style, t, now, view, colors, flash, actions }: { row:
         <span className="ag-time">{age(t, commit.time, now)}</span>
         <span className="ag-sha" title={commit.id}>{shortSha(commit.id)}</span>
       </span>
+    </div>
+  )
+}
+
+interface SubagentLineProps {
+  row: SubRow
+  style: RowStyle
+  t: Translate
+  now: number
+  actions: ProjectActions
+  selected: boolean
+  flash: boolean
+  dim: boolean
+  color: string
+}
+
+/** A subagent under its parent: indented by depth, its name, state, and current step (DESIGN.md "子 agent 行"). */
+function SubagentLine({ row, style, t, now, actions, selected, flash, dim, color }: SubagentLineProps) {
+  const { sub } = row
+  const time = sub.since === null ? '' : sub.state === 'running' || sub.state === 'waiting' ? elapsed(t, now - sub.since) : age(t, sub.since, now)
+  const indent = { ...style, paddingLeft: style.paddingLeft + (sub.depth - 1) * 14 }
+  const approval = sub.state === 'waiting' && isApproval(sub.pending) ? sub.pending : null
+  const [busy, setBusy] = useState(false)
+  const answer = (outcome: 'allowed-once' | 'rejected') => (event: MouseEvent) => {
+    event.stopPropagation()
+    setBusy(true)
+    actions.answer(sub, outcome).finally(() => setBusy(false))
+  }
+  return (
+    <div
+      className={`ag-row ag-row-sub is-${sub.state}${selected ? ' is-selected' : ''}${flash ? ' is-flash' : ''}${dim ? ' ag-dim' : ''}`}
+      style={indent} data-row={row.key} onClick={() => actions.openAgent(sub.id)}
+    >
+      <span className="ag-sub-branch" aria-hidden>└</span>
+      <button
+        type="button" className="ag-title ag-sub-name" title={sub.title} aria-pressed={selected}
+        onClick={(event) => { event.stopPropagation(); actions.openAgent(sub.id) }}
+      >
+        {sub.label}
+      </button>
+      <span className={`ag-state is-${sub.failed ? 'failed' : sub.state}`}>
+        {sub.failed ? t('state.failed') : t(`state.${sub.state}`)}{time === '' ? '' : ` · ${time}`}
+      </span>
+      {sub.state === 'running' && sub.step !== null && (
+        <span className="ag-step" title={sub.step.detail}>
+          <span className="ag-step-tool">{sub.step.tool}</span>
+          {sub.step.detail !== '' && <span className="ag-step-detail">{sub.step.detail}</span>}
+        </span>
+      )}
+      {approval !== null && (
+        <>
+          <span className="ag-ask-command" title={actions.reasonText(approval)}>{sub.step?.detail ?? approval.toolName}</span>
+          <span className="ag-spacer" />
+          <button type="button" className="ag-btn is-small" disabled={busy || !approval.answerable} onClick={answer('rejected')}>{t('agent.reject')}</button>
+          <button type="button" className="ag-btn is-small is-primary" disabled={busy || !approval.answerable} onClick={answer('allowed-once')}>{t('agent.allow')}</button>
+        </>
+      )}
+      {sub.elsewhere !== null && (
+        <>
+          <span className="ag-spacer" />
+          {sub.elsewhere.branch !== null && <BranchPill name={sub.elsewhere.branch} color={color} t={t} />}
+          <span className="ag-muted ag-mono">{sub.elsewhere.name}</span>
+        </>
+      )}
     </div>
   )
 }

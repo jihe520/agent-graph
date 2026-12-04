@@ -68,6 +68,8 @@ export interface ProjectionValues {
   modelSelection?: { lastUsed: ModelSelection | null; next: ModelSelection | null }
   agentPreset?: string | null
   agentGraphActivity?: ActivityView
+  /** A subagent session's identity: how it was spawned and the label its parent gave it. */
+  subagent?: { mode: string; label?: string } | null
 }
 
 export interface SessionSummary {
