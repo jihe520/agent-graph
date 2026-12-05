@@ -14,6 +14,7 @@ export type AgentState = 'waiting' | 'done' | 'running' | 'idle'
 /** Who needs you first. Worktrees sort by their most urgent agent; 4 is reserved for "only you". */
 export const STATE_RANK: Record<AgentState, number> = { waiting: 0, done: 1, running: 2, idle: 3 }
 const RANK_NO_AGENTS = 5
+const RANK_ONLY_YOU = 4
 const RANK_MERGED = 6
 
 /** Idle sessions in the main checkout are shown only if touched this recently, at most this many. */
@@ -68,6 +69,8 @@ export interface WorktreeView {
   changes: ChangeStat | null
   prunable: boolean
   merged: boolean
+  /** You are here: the conversation you are looking at works in this worktree. */
+  you: boolean
   agents: AgentView[]
   rank: number
 }
@@ -107,6 +110,8 @@ export interface ModelInputs {
   workspaces: WorkspaceSnapshot
   seen: SeenState
   now: number
+  /** The session you are looking at, when one is open: you are in the worktree it works in. */
+  you: string | null
 }
 
 /** Preset ids that mean "no particular role". */
@@ -170,6 +175,7 @@ export function buildProject(project: ProjectGraph, inputs: ModelInputs): Projec
         changes: wt.changes,
         prunable: wt.prunable,
         merged: branch?.merged === true,
+        you: false,
         agents: [],
         rank: RANK_NO_AGENTS,
       }
@@ -222,6 +228,12 @@ export function buildProject(project: ProjectGraph, inputs: ModelInputs): Projec
     home.agents.push({ ...agentView(summary, inputs), subagents: subagentsOf(summary.id, home, 1) })
   }
 
+  // You are in the worktree of the conversation you are looking at (DESIGN.md "你").
+  const looking = inputs.you === null ? undefined : inputs.sessions[inputs.you]
+  const youDir = looking === undefined ? null : sessionDir(looking)
+  const youHome = youDir === null || goneWorktreePath(youDir, gone, worktrees) !== null ? undefined : byDepth.find(wt => isInside(youDir, wt.path))
+  if (youHome !== undefined) youHome.you = true
+
   const counts: Record<AgentState, number> = { waiting: 0, done: 0, running: 0, idle: 0 }
   for (const wt of worktrees) {
     // Merging is accepting the work (DESIGN.md: after a merge the worktree's sessions end), so nothing
@@ -243,7 +255,8 @@ export function buildProject(project: ProjectGraph, inputs: ModelInputs): Projec
     counts.waiting += subWaiting
     wt.rank = wt.merged ? RANK_MERGED
       : subWaiting > 0 ? STATE_RANK.waiting
-      : wt.agents.length > 0 ? Math.min(...wt.agents.map(a => STATE_RANK[a.state])) : RANK_NO_AGENTS
+      : wt.agents.length > 0 ? Math.min(...wt.agents.map(a => STATE_RANK[a.state]))
+      : wt.you ? RANK_ONLY_YOU : RANK_NO_AGENTS
   }
   worktrees.sort((a, b) => a.rank - b.rank || Number(b.primary) - Number(a.primary) || a.path.localeCompare(b.path))
 

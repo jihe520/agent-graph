@@ -10,11 +10,11 @@ const branch = (name: string): BranchInfo => ({
 const worktree = (path: string, name: string, primary = false): WorktreeInfo => ({
   path, primary, branch: name, head: name, locked: false, prunable: false, changes: null,
 })
-const session = (id: string, cwd: string, parentId?: string): SessionSummary => ({
-  id, cwd, displayTitle: id, running: true, blank: false, updatedAt: 1_000, ...(parentId === undefined ? {} : { parentId }),
+const session = (id: string, cwd: string, parentId?: string, running = true): SessionSummary => ({
+  id, cwd, displayTitle: id, running, blank: false, updatedAt: 1_000, ...(parentId === undefined ? {} : { parentId }),
 })
 
-const inputs = (sessions: SessionSummary[]): ModelInputs => ({
+const inputs = (sessions: SessionSummary[], you: string | null = null): ModelInputs => ({
   sessions: Object.fromEntries(sessions.map(summary => [summary.id, summary])),
   statuses: new Map(),
   workspaces: {
@@ -24,6 +24,7 @@ const inputs = (sessions: SessionSummary[]): ModelInputs => ({
   } satisfies WorkspaceSnapshot,
   seen: { since: 0, seen: {} },
   now: 1_000,
+  you,
 })
 
 function project(worktrees: WorktreeInfo[], operations: Operation[], removedWorktrees: string[] = []): ProjectGraph {
@@ -60,4 +61,20 @@ test('a worktree checked out again at the same path is not gone', () => {
   const graph = project([worktree('/w/main', 'main', true), worktree('/w/feat', 'feat')], [removal('/w/feat')], ['/w/feat'])
   const view = buildProject(graph, inputs([session('back', '/w/feat')]))
   assert.deepEqual(view.worktrees.flatMap(wt => wt.agents.map(agent => agent.id)), ['back'])
+})
+
+test('you are in the worktree of the conversation you are looking at', () => {
+  const graph = project([worktree('/w/main', 'main', true), worktree('/w/feat', 'feat')], [])
+  const view = buildProject(graph, inputs([session('a', '/w/main'), session('b', '/w/feat')], 'b'))
+  assert.deepEqual(view.worktrees.map(wt => [wt.path, wt.you]), [['/w/main', false], ['/w/feat', true]])
+  // Nothing open, or a session that is not listed: no worktree is yours.
+  assert.deepEqual(buildProject(graph, inputs([session('a', '/w/main')])).worktrees.map(wt => wt.you), [false, false])
+  assert.deepEqual(buildProject(graph, inputs([session('a', '/w/main')], 'elsewhere')).worktrees.map(wt => wt.you), [false, false])
+})
+
+test('a worktree with only you ranks below one with an agent and above one with none', () => {
+  const graph = project([worktree('/w/a', 'a'), worktree('/w/b', 'b'), worktree('/w/c', 'c')], [])
+  // An idle agent in /w/a; you look at a subagent of it that works in /w/b; nobody in /w/c.
+  const view = buildProject(graph, inputs([session('idle', '/w/a', undefined, false), session('me', '/w/b', 'idle')], 'me'))
+  assert.deepEqual(view.worktrees.map(wt => [wt.path, wt.you]), [['/w/a', false], ['/w/b', true], ['/w/c', false]])
 })

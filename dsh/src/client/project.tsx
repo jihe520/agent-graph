@@ -5,7 +5,7 @@ import type { ActionKind, Note } from '../shared/actions.ts'
 import type { CommitInfo } from '../shared/protocol.ts'
 import { isApproval, type PendingApproval, type Translate } from './dsh.ts'
 import { age, displayPath, elapsed, shortSha } from './format.ts'
-import { edgesOf, laneX, layoutProject, PAD, LANE_W, ROW_H, type AgentRow, type CommitRow, type Layout, type SubRow, type WorktreeRow } from './layout.ts'
+import { edgesOf, laneX, layoutProject, PAD, LANE_W, ROW_H, type AgentRow, type CommitRow, type Layout, type SubRow, type WorktreeRow, type YouRow } from './layout.ts'
 import { AgentBead, CommitDot, FolderIcon, RepoIcon, seriesColor, SubagentDot, VendorAvatar, WorktreeMark } from './marks.tsx'
 import { actionsFor, noteText } from './menu.tsx'
 import type { AgentView, CommitAuthor, ProjectView, WorktreeView } from './model.ts'
@@ -104,6 +104,7 @@ export function ProjectColumn({ view, prefs, compact, t, now, selected, flash, f
                   />
                 )
               }
+              if (row.kind === 'you') return <YouLine key={row.key} row={row} style={style} t={t} extra={cls(row)} />
               if (row.kind !== 'agent') return null
               return (
                 <AgentLine
@@ -269,6 +270,7 @@ function Lanes({ layout, width, colors, dimmed, view, faded, fresh }: LanesProps
         if (row.kind === 'commit') mark = <CommitDot x={x(row.lane)} y={row.y} color={colors.commit(row.commit)} merge={row.commit.parents.length > 1} dim={laneDim(row.lane)} />
         else if (row.kind === 'wt') mark = <WorktreeMark x={x(row.lane)} y={row.y} color={row.wt.merged ? 'var(--ag-retired)' : colors.lane(row.lane)} />
         else if (row.kind === 'sub') mark = <SubagentDot x={x(row.lane)} y={row.y} agent={row.sub} dim={dimmed.has(row.sub.vendor.id)} />
+        else if (row.kind === 'you') mark = null
         else mark = <AgentBead x={x(row.lane)} y={row.y} agent={row.agent} lead={row.lead} dim={dimmed.has(row.agent.vendor.id)} />
         const className = [faded(row.lane) ? 'ag-unfocused' : '', fresh(row.key) ? 'ag-pop' : ''].join(' ').trim()
         return (
@@ -558,8 +560,7 @@ interface SubagentLineProps {
   color: string
 }
 
-/** A subagent under its parent: indented by depth, its name, state, and current step (DESIGN.md "子 agent 行"). */
-function SubagentLine({ row, style, t, now, actions, extra, selected, flash, dim, color }: SubagentLineProps) {
+/** A subagent under its parent: indented by depth, its name, state, and current step (DESIGN.md "子 agent 行"). */function SubagentLine({ row, style, t, now, actions, extra, selected, flash, dim, color }: SubagentLineProps) {
   const { sub } = row
   const time = sub.since === null ? '' : sub.state === 'running' || sub.state === 'waiting' ? elapsed(t, now - sub.since) : age(t, sub.since, now)
   const indent = { ...style, paddingLeft: style.paddingLeft + (sub.depth - 1) * 14 }
@@ -606,6 +607,15 @@ function SubagentLine({ row, style, t, now, actions, extra, selected, flash, dim
           <span className="ag-muted ag-mono">{sub.elsewhere.name}</span>
         </>
       )}
+    </div>
+  )
+}
+
+/** You, in the worktree of the conversation you are looking at (DESIGN.md "你"). */
+function YouLine({ row, style, t, extra }: { row: YouRow; style: RowStyle; t: Translate; extra: string }) {
+  return (
+    <div className={`ag-row ag-row-you${extra}`} style={style} data-row={row.key}>
+      <span className="ag-you">{t('you.here')}</span>
     </div>
   )
 }

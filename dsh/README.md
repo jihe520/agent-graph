@@ -18,6 +18,7 @@ English below.
 - 标题栏：项目切换和并排、「n 等你 / n 完成 / n 运行中」点一下跳到下一个、按模型筛选、着色方式（按模型 / 按分支）。
 - 定位提交：在标题栏的「定位提交」里粘贴 sha 回车；或者在任意对话里选中一个 sha，在选区上右键，选「在 Agent Graph 中定位」。分支变基过、对话里提到的还是旧 sha 时，会定位到变基后的那个提交并说明；变基或 amend 时顺手改过提交信息也一样。
 - 点 worktree 行或提交行聚焦这个分支（连同它的子 agent 所在的分支），其他内容变淡，再点一次取消；Esc 逐级退出：菜单 → 会话 → 聚焦 → 高亮。
+- 「你 · 在这里」：你正在看的会话所在的 worktree 会标出你在这里（dsh 主界面打开的会话，其次是 graph 分栏里的）；只有你在的 worktree 排在没有 agent 的前面。列变窄时依次隐藏 sha、路径和领先/落后数。
 - 图例（选项菜单里打开）说明每种标记、线型和当前着色方式下颜色的含义。
 - git 快捷操作：右键 worktree 行、会话行或带分支标签的提交行，打开这个分支的菜单：提交、推送、合并到 main、变基到 main、移除 worktree、删除分支（没有 worktree 时）。
   - 每一项要么显示将要执行的 git 命令，要么置灰并写明最根本的原因（比如「有 agent 还在写」「有未提交的改动」「已经基于最新的 main」）。
@@ -79,7 +80,7 @@ A DeepSeek Harness plugin that makes the git graph the main view: every session 
 - Git operations you run from the graph show above the composer of the sessions working on that branch, in dsh's own conversation view and in the pane; after a merge or a worktree removal (from the graph or by hand) they also say the session's work is over. Locating a sha that a rebase, amend or reword replaced finds the commit it became.
 - Commits made by dsh agents are told from yours: agents commit with your git identity, so the Host notes HEAD before and after every tool call and credits new commits to the session (a subagent's to the subagent). They take the session's model color and avatar; click the avatar to open its conversation. The record lives in `$DSH_HOME/agent-graph/attribution.json` and survives rebases, amends and rewords.
 - Allow or reject a pending request right on the row. Click a session to open dsh's own conversation beside the graph.
-- Status chips jump to the next waiting / done / running session; filter by model; color lanes by model or by branch. Click a worktree or commit row to focus its branch; the legend is in the options menu.
+- Status chips jump to the next waiting / done / running session; filter by model; color lanes by model or by branch. Click a worktree or commit row to focus its branch; the legend is in the options menu. The worktree of the conversation you are looking at is marked “You · here”; a narrow column drops the sha, then the path, then the ahead/behind counts.
 - Locate a commit: paste its sha into **Find commit**, or select a sha in any conversation, right-click the selection, and choose **Show in Agent graph**.
 - Git quick actions: right-click a worktree, a session or a branch label to commit, push, merge into main, rebase onto main, remove the worktree or delete the branch. Unavailable actions say why; available ones show the command they will run; destructive ones ask for a second click; the Host checks again before running anything and aborts a conflicting merge or rebase.
 

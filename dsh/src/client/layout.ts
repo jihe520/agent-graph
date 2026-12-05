@@ -7,7 +7,7 @@
 import type { CommitInfo } from '../shared/protocol.ts'
 import type { AgentView, ProjectView, SubagentView, WorktreeView } from './model.ts'
 
-export const ROW_H = { wt: 34, agent: 48, sub: 28, commit: 30 } as const
+export const ROW_H = { wt: 34, agent: 48, sub: 28, you: 28, commit: 30 } as const
 export const BAND_GAP = 14
 export const LANE_W = 18
 export const PAD = 10
@@ -19,8 +19,10 @@ export type WorktreeRow = RowBase & { kind: 'wt'; wt: WorktreeView }
 export type AgentRow = RowBase & { kind: 'agent'; wt: WorktreeView; agent: AgentView; lead: boolean }
 /** A subagent under its parent; `lane` is its own worktree's when it works elsewhere. */
 export type SubRow = RowBase & { kind: 'sub'; wt: WorktreeView; agent: AgentView; sub: SubagentView }
+/** You, in the worktree of the conversation you are looking at. */
+export type YouRow = RowBase & { kind: 'you'; wt: WorktreeView }
 export type CommitRow = RowBase & { kind: 'commit'; commit: CommitInfo }
-export type Row = WorktreeRow | AgentRow | SubRow | CommitRow
+export type Row = WorktreeRow | AgentRow | SubRow | YouRow | CommitRow
 
 export interface Layout {
   rows: Row[]
@@ -49,7 +51,7 @@ export function layoutProject(view: ProjectView, options: LayoutOptions): Layout
   const rows: Row[] = []
   const inBand: WorktreeView[] = []
   for (const wt of view.worktrees) {
-    if (!options.showWorktrees && wt.agents.length === 0) continue
+    if (!options.showWorktrees && wt.agents.length === 0 && !wt.you) continue
     inBand.push(wt)
     if (options.showWorktrees) rows.push({ kind: 'wt', key: `wt:${wt.path}`, lane: wt.lane, y: 0, height: ROW_H.wt, wt })
     wt.agents.forEach((agent, i) => {
@@ -59,6 +61,7 @@ export function layoutProject(view: ProjectView, options: LayoutOptions): Layout
         rows.push({ kind: 'sub', key: `s:${sub.id}`, lane: sub.elsewhere?.lane ?? wt.lane, y: 0, height: ROW_H.sub, wt, agent, sub })
       }
     })
+    if (wt.you) rows.push({ kind: 'you', key: `you:${wt.path}`, lane: wt.lane, y: 0, height: ROW_H.you, wt })
   }
   const bandCount = rows.length
 

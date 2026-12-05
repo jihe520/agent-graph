@@ -111,14 +111,22 @@ export function GraphPage(props: PageProps) {
     return () => clearTimeout(timer)
   }, [notice])
 
+  // You are in the worktree of the conversation you are looking at: dsh's main view first, then the pane.
+  const you = useMemo(() => {
+    const open = Object.values(sessions)
+      .filter(summary => (summary.retainedBy?.mainView ?? 0) > 0)
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0]
+    return open?.id ?? pane
+  }, [sessions, pane])
+
   // Projects that need you come first, in the order of DESIGN.md's ranking; the rest keep the Host's order.
   const views = useMemo(
     () => graph.projects
-      .map(project => buildProject(project, { sessions, statuses, workspaces, seen, now: minute }))
+      .map(project => buildProject(project, { sessions, statuses, workspaces, seen, now: minute, you }))
       .map((view, index) => ({ view, index, rank: urgency(view) }))
       .sort((a, b) => a.rank - b.rank || a.index - b.index)
       .map(entry => entry.view),
-    [graph.projects, sessions, statuses, workspaces, seen, minute],
+    [graph.projects, sessions, statuses, workspaces, seen, minute, you],
   )
   const selectedKey = views.length > 1 && views.some(view => view.key === prefs.project) ? prefs.project : 'all'
   const shown = selectedKey === 'all' ? views : views.filter(view => view.key === selectedKey)
