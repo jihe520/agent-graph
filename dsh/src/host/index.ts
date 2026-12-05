@@ -5,6 +5,7 @@
  *       POST /api/agent-graph/watch { revs }        long poll: answers as soon as a project changes, or after 25 s
  *       POST /api/agent-graph/more { key }          load older history for one project
  *       POST /api/agent-graph/act { key, action, … } run a git quick action the owner clicked (re-checked first)
+ *       POST /api/agent-graph/resolve { sha }       find a commit object by id, even one no branch reaches any more
  *   - Registers the `agentGraphActivity` session projection (current step of every session).
  *   - Notes which session made which commit (host/attribution.ts), so agents' commits are told from yours.
  * Only `act` writes to a repository, and only the command the owner chose in the graph's menu,
@@ -13,9 +14,11 @@
 import { join } from 'node:path'
 import { API_ROOT, type ActRequest } from '../shared/protocol.ts'
 import { activityProjection } from './activity.ts'
-import { Attribution, dshHome } from './attribution.ts'
+import { Attribution } from './attribution.ts'
 import type { HostContext, HostSession } from './dsh.ts'
 import { GitRunner, resolveGit } from './git.ts'
+import { dshHome } from './json-file.ts'
+import { Operations } from './operations.ts'
 import { Projects } from './projects.ts'
 
 export const name = 'agent-graph'
@@ -34,16 +37,25 @@ export function apply(ctx: HostContext): void {
     return runner
   }
   const warn = (...args: unknown[]): void => ctx.logger.warn(...args)
+  const home = join(dshHome(), 'agent-graph')
   const attribution = new Attribution({
     git,
-    file: join(dshHome(), 'agent-graph', 'attribution.json'),
-    changed: commonDir => projects.credited(commonDir),
+    file: join(home, 'attribution.json'),
+    changed: commonDir => projects.changedOutside(commonDir),
     warn,
     lifetime: lifetime.signal,
   })
-  const projects = new Projects(git, () => ctx.workspaceRegistry.list(), warn, lifetime.signal,
-    (commonDir, commit) => attribution.sessionOf(commonDir, commit))
+  const operations = new Operations(join(home, 'operations.json'), warn, lifetime.signal)
+  const projects = new Projects({
+    git,
+    workspaces: () => ctx.workspaceRegistry.list(),
+    warn,
+    lifetime: lifetime.signal,
+    credit: (commonDir, commit) => attribution.sessionOf(commonDir, commit),
+    operations,
+  })
   void attribution.load()
+  void operations.load().then(keys => { for (const key of keys) projects.changedOutside(key) })
 
   Promise.resolve(ctx.sessionProjections.register(activityProjection)).catch((error: unknown) => {
     ctx.logger.warn('agent-graph: activity projection unavailable:', error)
@@ -60,6 +72,11 @@ export function apply(ctx: HostContext): void {
   route(ctx, 'snapshot', async (_body, signal) => ({ projects: await projects.snapshot(signal) }))
   route(ctx, 'watch', (body, signal) => projects.watch(readRevs(body), signal))
   route(ctx, 'act', (body, signal) => projects.act(readAct(body), signal))
+  route(ctx, 'resolve', async (body, signal) => {
+    const sha = (body as { sha?: unknown } | null)?.sha
+    if (typeof sha !== 'string' || !/^[0-9a-f]{4,40}$/i.test(sha)) throw new BadRequest('resolve needs a commit id')
+    return { commit: await projects.resolve(sha.toLowerCase(), signal) }
+  })
   route(ctx, 'more', async (body, signal) => {
     const key = (body as { key?: unknown } | null)?.key
     if (typeof key !== 'string') throw new BadRequest('more needs a project key')
@@ -119,6 +136,7 @@ function readAct(body: unknown): ActRequest {
     throw new BadRequest('act needs a project key, a branch and a known action')
   }
   if (value.message !== undefined && typeof value.message !== 'string') throw new BadRequest('message must be a string')
+  const sessions = Array.isArray(value.sessions) ? value.sessions.filter((id): id is string => typeof id === 'string').slice(0, 64) : []
   return {
     key: value.key,
     branch: value.branch,
@@ -128,6 +146,7 @@ function readAct(body: unknown): ActRequest {
       writing: typeof facts.writing === 'number' ? facts.writing : 0,
       trunkWriting: typeof facts.trunkWriting === 'number' ? facts.trunkWriting : 0,
     },
+    sessions,
   }
 }
 

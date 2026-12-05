@@ -32,6 +32,8 @@ export interface ProjectGraph {
   repo: RepoGraph | null
   /** Why `repo` is missing. */
   problem: ProjectProblem | null
+  /** Quick actions you ran here recently, newest first. */
+  operations: Operation[]
 }
 
 export interface ProjectProblem {
@@ -123,6 +125,21 @@ export interface CommitInfo {
   session?: string
 }
 
+/**
+ * A commit object found by its id in one of the repositories, whether or not a branch still
+ * reaches it: after a rebase, the commit a conversation mentions is only an object. Its author
+ * time, email and subject find the commit it became.
+ */
+export interface ResolvedCommit {
+  /** The project whose repository has it. */
+  key: string
+  id: string
+  /** Author time, ms since the epoch. */
+  time: number
+  email: string
+  subject: string
+}
+
 export interface SnapshotResponse {
   projects: ProjectGraph[]
 }
@@ -165,6 +182,23 @@ export interface ActRequest {
   branch: string
   message?: string
   facts: { writing: number; trunkWriting: number }
+  /** Sessions working on the branch: the conversations the action concerns. */
+  sessions?: string[]
+}
+
+/** A quick action you ran from the graph, remembered for the conversations it concerns (host/operations.ts). */
+export interface Operation {
+  at: number
+  action: ActRequest['action']
+  branch: string
+  /** The worktree the branch was checked out in, when it was. */
+  worktree: string | null
+  /** The trunk at the time. */
+  trunk: string | null
+  /** The commit message, for a commit; the remote, for a push. */
+  detail: string | null
+  /** Sessions working on the branch at the time. */
+  sessions: string[]
 }
 
 export interface RanStep {

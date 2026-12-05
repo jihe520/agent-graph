@@ -5,12 +5,12 @@ import type { PendingApproval, RootStandardProps, SelectorHook, Translate } from
 import { elapsed, age, displayPath } from './format.ts'
 import type { GraphState } from './graph-store.ts'
 import { commandLine, type ActionKind, type Note } from '../shared/actions.ts'
-import type { ActRequest, ActResponse, CommitInfo, ProjectGraph } from '../shared/protocol.ts'
+import type { ActRequest, ActResponse, CommitInfo, ProjectGraph, ResolvedCommit } from '../shared/protocol.ts'
 import { buildProject, type AgentState, type AgentView, type ProjectView, type WorktreeView } from './model.ts'
 import { seriesColor, VendorAvatar } from './marks.tsx'
 import { commitIdIn, type LocateRequest } from './locate.tsx'
 import { Legend } from './legend.tsx'
-import { actionLabel, factsFor, GitMenu, type MenuTarget } from './menu.tsx'
+import { actionLabel, factsFor, GitMenu, sessionsOn, type MenuTarget } from './menu.tsx'
 import { CONVERSATION_SLOT } from './pane.tsx'
 import { Toast, type ToastState } from './toast.tsx'
 import type { Prefs } from './prefs.ts'
@@ -36,6 +36,8 @@ export interface PageActions {
   locateClear(): void
   /** Ask for a commit by (a prefix of) its id. */
   locate(sha: string): void
+  /** Ask the Host where the requested commit object is (it answers through the locate state). */
+  locateResolve(sha: string): void
   /** A localized approval reason. */
   reasonText(pending: PendingApproval): string
   /** Read the activity of shown sessions that do not have it yet. */
@@ -145,22 +147,30 @@ export function GraphPage(props: PageProps) {
     return () => reference.release()
   }, [pane, actions])
 
-  // A commit asked for from a conversation: show its project's full history, then the commit.
+  // A commit asked for from a conversation: show its project's full history, then the commit. One a
+  // rebase rewrote is only an object now; its new copy is found by author time, email and subject
+  // (DESIGN.md "变基": references to old commits point to the new ones).
   useEffect(() => {
     if (locateRequest === null || graph.phase !== 'ready') return
-    const found = findCommit(graph.projects, locateRequest.sha)
+    const { sha, rounds, origin } = locateRequest
+    const found = findCommit(graph.projects, sha) ?? (origin == null ? null : findRewritten(graph.projects, origin))
     if (found === null) {
-      const older = graph.projects.filter(project => project.repo?.more === true)
-      if (locateRequest.rounds < 3 && older.length > 0) {
+      if (origin === undefined) {
+        actions.locateResolve(sha)
+        return
+      }
+      const older = graph.projects.filter(project => project.key === origin?.key && project.repo?.more === true)
+      if (rounds < 3 && older.length > 0) {
         void Promise.all(older.map(project => actions.more(project.key))).finally(() => actions.locateRetry())
       } else {
-        setNotice(t('locate.missing', { sha: locateRequest.sha.slice(0, 7) }))
+        setNotice(t(origin === null ? 'locate.unknown' : 'locate.missing', { sha: sha.slice(0, 7) }))
         actions.locateClear()
       }
       return
     }
     if (views.length > 1 && prefs.project !== found.project.key) actions.setPrefs({ project: found.project.key })
     highlight(`c:${found.commit.id}`)
+    if (!found.commit.id.startsWith(sha)) setNotice(t('locate.rewritten', { sha: sha.slice(0, 7), id: found.commit.id.slice(0, 7) }))
     actions.locateClear()
   }, [locateRequest, graph, views.length, prefs.project, actions, t])
 
@@ -200,7 +210,9 @@ export function GraphPage(props: PageProps) {
     const worktree = view.worktrees.find(wt => wt.branch?.name === branch)?.name ?? ''
     let response: ActResponse
     try {
-      response = await actions.act({ key, action: kind, branch, ...(message === undefined ? {} : { message }), facts: factsFor(view, branch) })
+      response = await actions.act({
+        key, action: kind, branch, ...(message === undefined ? {} : { message }), facts: factsFor(view, branch), sessions: sessionsOn(view, branch),
+      })
     } catch (error) {
       setMenu(null)
       setToast({ id: Date.now(), tone: 'failed', title: t('git.failed', { action: label }), commands: [], output: error instanceof Error ? error.message : String(error) })
@@ -444,6 +456,13 @@ function findCommit(projects: readonly ProjectGraph[], sha: string): { project: 
     if (commit !== undefined) return { project, commit }
   }
   return null
+}
+
+/** The copy a rebase, cherry-pick or amend made of a commit: same author time, email and subject. */
+function findRewritten(projects: readonly ProjectGraph[], origin: ResolvedCommit): { project: ProjectGraph; commit: CommitInfo } | null {
+  const project = projects.find(candidate => candidate.key === origin.key)
+  const commit = project?.repo?.commits.find(c => c.id !== origin.id && c.time === origin.time && c.email === origin.email && c.subject === origin.subject)
+  return project === undefined || commit === undefined ? null : { project, commit }
 }
 
 function findAgent(views: readonly ProjectView[], sessionId: string): Located | null {

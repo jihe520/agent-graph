@@ -204,10 +204,13 @@ export function buildProject(project: ProjectGraph, inputs: ModelInputs): Projec
       .flatMap(sub => [sub, ...subagentsOf(sub.id, parentHome, depth + 1)])
   }
 
+  // Worktrees removed from the graph: the sessions that worked in them have ended (DESIGN.md "移除 worktree").
+  const removed = project.operations.flatMap(op => op.action === 'remove-worktree' && op.worktree !== null ? [op.worktree] : [])
   for (const summary of Object.values(inputs.sessions)) {
     if (summary.origin === 'subagent' || summary.parentId !== undefined || summary.blank || archived.has(summary.id)) continue
     const dir = sessionDir(summary)
     let home = dir === null ? undefined : byDepth.find(wt => isInside(dir, wt.path))
+    if (home === undefined && dir !== null && removed.some(path => isInside(dir, path))) continue
     if (home === undefined && members.has(summary.id)) home = primary
     if (home === undefined) continue
     home.agents.push({ ...agentView(summary, inputs), subagents: subagentsOf(summary.id, home, 1) })

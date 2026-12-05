@@ -1,8 +1,10 @@
 /**
  * The repositories' graphs, kept current by long-polling the Host while some component is
- * subscribed (that is, while the page is open). Polling stops when the page closes.
+ * subscribed (that is, while the page is open). Polling stops when the page closes. Components
+ * elsewhere (the notes beside a conversation) only observe: they see what the page last loaded,
+ * and load it once themselves if it never was.
  */
-import { API_ROOT, type ActRequest, type ActResponse, type ProjectGraph, type SnapshotResponse, type WatchResponse } from '../shared/protocol.ts'
+import { API_ROOT, type ActRequest, type ActResponse, type ProjectGraph, type ResolvedCommit, type SnapshotResponse, type WatchResponse } from '../shared/protocol.ts'
 import type { Observable } from './dsh.ts'
 
 export interface GraphState {
@@ -16,12 +18,24 @@ export interface GraphStore extends Observable<GraphState> {
   more(key: string): Promise<void>
   /** Run a git quick action; the graph catches up through the watch. */
   act(request: ActRequest): Promise<ActResponse>
+  /** Find a commit object by id in any repository, reachable or not. */
+  resolve(sha: string): Promise<ResolvedCommit | null>
+  /** Follow the state without polling: it changes while the page polls. */
+  observe(listener: () => void): () => void
+}
+
+/** A store observed without keeping it polled. */
+export function passive(store: GraphStore): Observable<GraphState> {
+  return { getSnapshot: store.getSnapshot, subscribe: listener => store.observe(listener) }
 }
 
 export function createGraphStore(): GraphStore {
   let state: GraphState = { phase: 'idle', error: null, projects: [] }
   const listeners = new Set<() => void>()
+  /** The listeners that keep the poll running. */
+  const polling = new Set<() => void>()
   let running: AbortController | null = null
+  let peekedAt = 0
 
   const set = (next: GraphState): void => {
     state = next
@@ -78,10 +92,28 @@ export function createGraphStore(): GraphStore {
     }
   }
 
+  /** One snapshot for observers, when nothing has loaded the graph yet (at most once a minute). */
+  async function peek(): Promise<void> {
+    if (state.phase !== 'idle' || running !== null || Date.now() - peekedAt < 60_000) return
+    peekedAt = Date.now()
+    try {
+      const { projects } = await call<SnapshotResponse>('snapshot', {})
+      if (state.phase === 'idle') set({ phase: 'ready', error: null, projects })
+    } catch {
+      // Observers show nothing until the page loads the graph.
+    }
+  }
+
   return {
     getSnapshot: () => state,
+    observe(listener) {
+      listeners.add(listener)
+      void peek()
+      return () => listeners.delete(listener)
+    },
     subscribe(listener) {
       listeners.add(listener)
+      polling.add(listener)
       if (running === null) {
         const controller = new AbortController()
         running = controller
@@ -89,15 +121,17 @@ export function createGraphStore(): GraphStore {
       }
       return () => {
         listeners.delete(listener)
+        polling.delete(listener)
         // Let a remount in the same tick keep the poll alive.
         queueMicrotask(() => {
-          if (listeners.size > 0 || running === null) return
+          if (polling.size > 0 || running === null) return
           running.abort()
           running = null
         })
       }
     },
     act: request => call<ActResponse>('act', request),
+    resolve: async sha => (await call<{ commit: ResolvedCommit | null }>('resolve', { sha })).commit,
     async more(key) {
       const { project } = await call<{ project: ProjectGraph | null }>('more', { key })
       if (project === null) return

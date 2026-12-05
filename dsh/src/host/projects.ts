@@ -11,9 +11,10 @@ import { watch as watchFiles, type FSWatcher } from 'node:fs'
 import { access } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { gitActions } from '../shared/actions.ts'
-import { isInside, WATCH_TIMEOUT_MS, type ActRequest, type ActResponse, type CommitInfo, type ProjectGraph, type ProjectProblem, type RanStep, type WatchResponse } from '../shared/protocol.ts'
+import { isInside, WATCH_TIMEOUT_MS, type ActRequest, type ActResponse, type CommitInfo, type ProjectGraph, type ProjectProblem, type RanStep, type ResolvedCommit, type WatchResponse } from '../shared/protocol.ts'
 import type { Workspace } from './dsh.ts'
 import type { GitRunner } from './git.ts'
+import type { Operations } from './operations.ts'
 import { locateRepo, readRepo, type RepoLocation } from './repo.ts'
 
 const ACTIVE_MS = 90_000
@@ -42,6 +43,17 @@ interface Entry {
   settle: ReturnType<typeof setTimeout> | null
 }
 
+export interface ProjectsOptions {
+  git: () => Promise<GitRunner | null>
+  workspaces: () => readonly Workspace[]
+  warn: (...args: unknown[]) => void
+  lifetime: AbortSignal
+  /** The session that made a commit, when one is known to have (host/attribution.ts). */
+  credit?: (commonDir: string, commit: CommitInfo) => string | undefined
+  /** Where the quick actions run here are remembered (host/operations.ts). */
+  operations?: Operations
+}
+
 export class Projects {
   private readonly entries = new Map<string, Entry>()
   private readonly waiters = new Set<() => void>()
@@ -53,21 +65,16 @@ export class Projects {
   private readonly warn: (...args: unknown[]) => void
   private readonly lifetime: AbortSignal
   private readonly credit: (commonDir: string, commit: CommitInfo) => string | undefined
+  private readonly operations: Operations | undefined
 
-  /** @param credit - the session that made a commit, when one is known to have (host/attribution.ts). */
-  constructor(
-    git: () => Promise<GitRunner | null>,
-    workspaces: () => readonly Workspace[],
-    warn: (...args: unknown[]) => void,
-    lifetime: AbortSignal,
-    credit: (commonDir: string, commit: CommitInfo) => string | undefined = () => undefined,
-  ) {
-    this.git = git
-    this.workspaces = workspaces
-    this.warn = warn
-    this.lifetime = lifetime
-    this.credit = credit
-    lifetime.addEventListener('abort', () => this.dispose(), { once: true })
+  constructor(options: ProjectsOptions) {
+    this.git = options.git
+    this.workspaces = options.workspaces
+    this.warn = options.warn
+    this.lifetime = options.lifetime
+    this.credit = options.credit ?? (() => undefined)
+    this.operations = options.operations
+    this.lifetime.addEventListener('abort', () => this.dispose(), { once: true })
   }
 
   /** Every project, re-reading the ones that are stale. */
@@ -137,10 +144,36 @@ export class Projects {
           return { status: 'failed', steps, error: tail(result.stderr || result.stdout) || `exit ${String(result.exitCode)}` }
         }
       }
+      this.operations?.record(entry.key, {
+        at: Date.now(),
+        action: request.action,
+        branch: request.branch,
+        worktree: repo.worktrees.find(wt => wt.branch === request.branch)?.path ?? null,
+        trunk: repo.trunk,
+        detail: request.action === 'commit' ? action.steps.at(-1)?.args.at(-1) ?? null
+          : request.action === 'push' ? action.steps[0]?.args.at(-2) ?? null : null,
+        sessions: request.sessions ?? [],
+      })
       return { status: 'done', steps }
     } finally {
       this.soon(entry)
     }
+  }
+
+  /**
+   * Find a commit object by (a prefix of) its id in any project's repository.
+   * @param sha - hexadecimal, already validated: it reaches git as a revision.
+   */
+  async resolve(sha: string, signal: AbortSignal): Promise<ResolvedCommit | null> {
+    const git = await this.git()
+    if (git === null) return null
+    for (const entry of this.entries.values()) {
+      if (entry.location === null) continue
+      const found = await git.run(['log', '-1', '--no-walk', '--format=%H%x1f%at%x1f%ae%x1f%s', `${sha}^{commit}`, '--'], { cwd: entry.location.toplevel, signal })
+      const [id = '', authored = '0', email = '', ...subject] = found.exitCode === 0 ? found.stdout.trim().split('\x1f') : []
+      if (id !== '') return { key: entry.key, id, time: Number(authored) * 1000, email, subject: subject.join('\x1f') }
+    }
+    return null
   }
 
   /** Agent activity happened in these directories: re-read the projects they belong to, soon. */
@@ -152,9 +185,9 @@ export class Projects {
     }
   }
 
-  /** Commits of a repository were credited to a session: re-read it, now if a page is watching. */
-  credited(commonDir: string): void {
-    const entry = this.entries.get(commonDir)
+  /** Something the graph shows of a project changed outside git (credits, operations): re-read it, now if a page is watching. */
+  changedOutside(key: string): void {
+    const entry = this.entries.get(key)
     if (entry === undefined) return
     if (Date.now() - this.activeAt > ACTIVE_MS) entry.dirty = true
     else this.soon(entry)
@@ -249,7 +282,7 @@ export class Projects {
     entry.dirty = false
     const workspace = entry.workspaces[0]
     let graph: Omit<ProjectGraph, 'rev'>
-    const base = { key: entry.key, workspaceIds: entry.workspaces.map(ws => ws.id) }
+    const base = { key: entry.key, workspaceIds: entry.workspaces.map(ws => ws.id), operations: this.operations?.of(entry.key) ?? [] }
     if (entry.location === null || workspace === undefined) {
       graph = { ...base, title: workspace?.title ?? entry.key, path: workspace?.path ?? '', repo: null, problem: entry.problem }
     } else {

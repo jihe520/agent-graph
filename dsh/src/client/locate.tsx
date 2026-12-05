@@ -5,6 +5,7 @@
  * belongs to dsh's Quote action, which takes every selection; the context menu gesture is free.)
  */
 import { useEffect } from 'react'
+import type { ResolvedCommit } from '../shared/protocol.ts'
 import type { Observable, Translate } from './dsh.ts'
 
 export const LOCATE_ID = 'agent-graph.locate'
@@ -21,11 +22,15 @@ export interface LocateRequest {
   readonly sha: string
   /** Rounds of older history loaded while looking for it. */
   readonly rounds: number
+  /** The commit object the Host found for this id; null when no repository has it, absent until asked. */
+  readonly origin?: ResolvedCommit | null
 }
 
 export interface LocateStore extends Observable<LocateRequest | null> {
   request(sha: string): void
   retry(): void
+  /** The Host's answer for the id being looked for. */
+  resolved(sha: string, origin: ResolvedCommit | null): void
   clear(): void
 }
 
@@ -44,6 +49,7 @@ export function createLocateStore(): LocateStore {
     },
     request: sha => set({ sha, rounds: 0 }),
     retry: () => { if (state !== null) set({ ...state, rounds: state.rounds + 1 }) },
+    resolved: (sha, origin) => { if (state?.sha === sha) set({ ...state, origin }) },
     clear: () => set(null),
   }
 }

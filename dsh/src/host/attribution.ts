@@ -13,12 +13,10 @@
  * or an amend that keeps the message carry over, so the record follows a commit when history is
  * rewritten. Kept per repository, newest entries only, in a JSON file under the dsh home.
  */
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
 import type { CommitInfo } from '../shared/protocol.ts'
 import type { SessionEvent } from './dsh.ts'
 import type { GitRunner } from './git.ts'
+import { JsonFile } from './json-file.ts'
 import { locateRepo } from './repo.ts'
 
 const FILE_VERSION = 1
@@ -29,7 +27,6 @@ const MAX_PER_CALL = 50
 const SLACK_MS = 3_000
 /** Sessions call tools often; the repository a directory is in rarely changes. */
 const LOCATE_TTL_MS = 60_000
-const SAVE_DELAY_MS = 1_000
 /** Calls whose result never came (a session that went away) are dropped past this many. */
 const MAX_OPEN_CALLS = 500
 
@@ -40,13 +37,6 @@ export function fingerprint(authorSeconds: number, email: string, subject: strin
 
 export function commitFingerprint(commit: CommitInfo): string {
   return fingerprint(Math.round(commit.time / 1000), commit.email, commit.subject)
-}
-
-/** The dsh home, resolved like dsh does: `$DSH_HOME`, else `~/.dsh`. */
-export function dshHome(): string {
-  const configured = process.env.DSH_HOME?.trim() ?? ''
-  if (configured === '') return join(homedir(), '.dsh')
-  return configured === '~' || configured.startsWith('~/') ? join(homedir(), configured.slice(1)) : configured
 }
 
 export interface SessionRef {
@@ -82,24 +72,17 @@ export class Attribution {
   private readonly parents = new Map<string, string>()
   private readonly located = new Map<string, { commonDir: string | null; at: number }>()
   private queue: Promise<void> = Promise.resolve()
-  private saving: ReturnType<typeof setTimeout> | null = null
-  private unsaved = false
+  private readonly store: JsonFile
   private readonly options: AttributionOptions
 
   constructor(options: AttributionOptions) {
     this.options = options
-    options.lifetime.addEventListener('abort', () => { void this.save() }, { once: true })
+    this.store = new JsonFile(options.file, options.warn, options.lifetime)
   }
 
   /** Read the record kept by earlier runs. */
   async load(): Promise<void> {
-    if (this.options.file === null) return
-    let raw: { version?: unknown; repos?: unknown } | null
-    try {
-      raw = JSON.parse(await readFile(this.options.file, 'utf8')) as typeof raw
-    } catch {
-      return
-    }
+    const raw = await this.store.read() as { version?: unknown; repos?: unknown } | undefined
     if (raw?.version !== FILE_VERSION || typeof raw.repos !== 'object' || raw.repos === null) return
     for (const [commonDir, entries] of Object.entries(raw.repos)) {
       if (typeof entries !== 'object' || entries === null) continue
@@ -197,8 +180,7 @@ export class Attribution {
     for (const key of keys.slice(0, Math.max(0, keys.length - KEEP_PER_REPO))) delete repo[key]
     this.repos[start.commonDir] = repo
     this.options.changed(start.commonDir)
-    this.unsaved = true
-    this.saving ??= setTimeout(() => { void this.save() }, SAVE_DELAY_MS)
+    this.store.schedule(() => ({ version: FILE_VERSION, repos: this.repos }))
   }
 
   /** The repository and HEAD of a directory; null outside a repository. Never throws. */
@@ -231,20 +213,7 @@ export class Attribution {
   }
 
   /** Write the record now if it changed; otherwise it is written shortly after each change. */
-  async save(): Promise<void> {
-    if (this.saving !== null) clearTimeout(this.saving)
-    this.saving = null
-    const { file } = this.options
-    if (file === null || !this.unsaved) return
-    this.unsaved = false
-    try {
-      await mkdir(dirname(file), { recursive: true })
-      const temp = `${file}.${String(process.pid)}.tmp`
-      await writeFile(temp, JSON.stringify({ version: FILE_VERSION, repos: this.repos }), { mode: 0o600 })
-      await rename(temp, file)
-    } catch (error) {
-      // Without the record, these commits fall back to their author on the next start.
-      this.options.warn('agent-graph: cannot save', file, error)
-    }
+  save(): Promise<void> {
+    return this.store.save()
   }
 }

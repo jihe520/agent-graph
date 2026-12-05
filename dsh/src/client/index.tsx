@@ -3,11 +3,12 @@
  * entry, and landing on it when the app starts.
  */
 import type { ClientContext } from './dsh.ts'
-import { createGraphStore, type GraphState } from './graph-store.ts'
+import { createGraphStore, passive, type GraphState } from './graph-store.ts'
 import { dictionaries, NS } from './i18n.ts'
 import { SidebarIcon } from './marks.tsx'
 import { GraphPage, type PageActions } from './page.tsx'
 import { commitIdIn, createLocateStore, LOCATE_ID, LocateAction } from './locate.tsx'
+import { createDismissStore, NotesDock } from './notes.tsx'
 import { CONVERSATION_SLOT, ConversationPanel } from './pane.tsx'
 import { createPrefsStore } from './prefs.ts'
 import { createSeenStore } from './seen.ts'
@@ -24,6 +25,7 @@ export function apply(ctx: ClientContext): void {
   const seen = createSeenStore(ctx)
   const prefs = createPrefsStore()
   const locate = createLocateStore()
+  const dismissed = createDismissStore()
   const hydrated = new Set<string>()
   const actions: PageActions = {
     setPrefs: patch => prefs.set(patch),
@@ -37,6 +39,9 @@ export function apply(ctx: ClientContext): void {
     locateRetry: () => locate.retry(),
     locateClear: () => locate.clear(),
     locate: sha => locate.request(sha),
+    locateResolve(sha) {
+      graph.resolve(sha).then(origin => locate.resolved(sha, origin), () => locate.resolved(sha, null))
+    },
     act: request => graph.act(request),
     // Sessions that have not been loaded since this plugin's projection was registered (or bumped)
     // have no activity yet; reading their projections folds it from the log once.
@@ -82,7 +87,7 @@ export function apply(ctx: ClientContext): void {
       onInteraction(request) {
         if (request.trigger !== 'contextmenu') return
         const sha = commitIdIn(request.readText())
-        if (sha === null || !mayContain(graph.getSnapshot(), sha)) return
+        if (sha === null || !hasRepositories(graph.getSnapshot())) return
         request.preventDefault()
         request.open()
       },
@@ -100,6 +105,19 @@ export function apply(ctx: ClientContext): void {
     }),
   }, LocateAction))
 
+  // What the graph did to a session's branch, above its composer in every view of its conversation.
+  ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock',
+    id: 'agent-graph',
+    order: 30,
+    locale: NS,
+    inject: (sessionId: string) => ({
+      sessionId,
+      hooks: { graph: passive(graph), sessionList: ctx.sessions.list, dismissed },
+      dismiss: (id: string) => dismissed.dismiss(id),
+    }),
+  }, NotesDock))
+
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',
     id: PANEL_ID,
@@ -109,10 +127,12 @@ export function apply(ctx: ClientContext): void {
   }, SidebarIcon))
 }
 
-/** Could this commit be in the graph? Unknown until the graph has loaded once; older history may hold it. */
-function mayContain(state: GraphState, sha: string): boolean {
-  if (state.projects.length === 0) return true
-  return state.projects.some(project => project.repo?.more === true || project.repo?.commits.some(commit => commit.id.startsWith(sha)) === true)
+/**
+ * Could a commit id be looked up? Unknown until the graph has loaded once. Any repository may have
+ * it: in older history, or as an object a rebase left behind.
+ */
+function hasRepositories(state: GraphState): boolean {
+  return state.projects.length === 0 || state.projects.some(project => project.repo !== null)
 }
 
 /** The panel key must be registered before it can be selected; registration may settle a moment later. */

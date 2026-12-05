@@ -77,7 +77,7 @@ When the host is missing a capability (no worktrees, no subagents, only one harn
 ## Status
 
 - Still exploratory: both the design spec and the prompt will change. The next step is to get the prompt working end to end on t3code, then revise based on the results.
-- The DeepSeek Harness plugin in [dsh/](dsh/) covers the graph, the conversation pane, in-place approvals, git quick actions, subagent rows, focus, the legend, and telling dsh agents' commits from yours. Not yet: clickable commits inside conversations, and git operations reported back into the related agent's conversation.
+- The DeepSeek Harness plugin in [dsh/](dsh/) covers the graph, the conversation pane, in-place approvals, git quick actions, subagent rows, focus, the legend, and telling dsh agents' commits from yours. Git operations you run from the graph show beside the related agents' conversations, and locating a rebased-away sha finds its new copy. Not yet possible as a plugin: clickable commits inside conversations, and truly read-only sessions after a merge.
 - All data and live updates in the prototype are simulated. The 实时 (Live) and 重置 (Reset) controls in the top bar exist only for the prototype and are not part of the interaction model.
 - Out of scope: replacing your git client (viewing diffs, resolving conflicts) and rewriting the session UI (the host's existing one is reused).
 

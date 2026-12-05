@@ -26,6 +26,11 @@ export function factsFor(view: ProjectView, branch: string): ActionFacts {
   }
 }
 
+/** Sessions working on a branch, whose conversations an action on it concerns: its worktree's agents and their subagents. */
+export function sessionsOn(view: ProjectView, branch: string): string[] {
+  return view.worktrees.find(wt => wt.branch?.name === branch)?.agents.flatMap(agent => [agent.id, ...agent.subagents.map(sub => sub.id)]) ?? []
+}
+
 export function actionsFor(view: ProjectView, branch: string, message?: string): ActionState[] {
   if (view.repo === null) return []
   return gitActions({ repo: view.repo, branch, facts: factsFor(view, branch), ...(message === undefined ? {} : { message }) })
