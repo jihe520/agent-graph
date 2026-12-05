@@ -5,9 +5,10 @@
  *       POST /api/agent-graph/watch { revs }        long poll: answers as soon as a project changes, or after 25 s
  *       POST /api/agent-graph/more { key }          load older history for one project
  *       POST /api/agent-graph/act { key, action, … } run a git quick action the owner clicked (re-checked first)
- *       POST /api/agent-graph/resolve { sha }       find a commit object by id, even one no branch reaches any more
+ *       POST /api/agent-graph/resolve { sha }       find a commit object by id, even one no branch reaches any more, and the commit it became
  *   - Registers the `agentGraphActivity` session projection (current step of every session).
  *   - Notes which session made which commit (host/attribution.ts), so agents' commits are told from yours.
+ *   - Remembers the worktrees each repository has had (host/worktrees.ts), so a removal by hand ends its sessions.
  * Only `act` writes to a repository, and only the command the owner chose in the graph's menu,
  * through dsh's subprocess service like every other git command here.
  */
@@ -20,6 +21,7 @@ import { GitRunner, resolveGit } from './git.ts'
 import { dshHome } from './json-file.ts'
 import { Operations } from './operations.ts'
 import { Projects } from './projects.ts'
+import { WorktreeMemory } from './worktrees.ts'
 
 export const name = 'agent-graph'
 export const inject = ['connection', 'subprocess', 'workspaceRegistry', 'sessionProjections']
@@ -46,16 +48,19 @@ export function apply(ctx: HostContext): void {
     lifetime: lifetime.signal,
   })
   const operations = new Operations(join(home, 'operations.json'), warn, lifetime.signal)
+  const worktrees = new WorktreeMemory(join(home, 'worktrees.json'), warn, lifetime.signal)
   const projects = new Projects({
     git,
     workspaces: () => ctx.workspaceRegistry.list(),
     warn,
     lifetime: lifetime.signal,
-    credit: (commonDir, commit) => attribution.sessionOf(commonDir, commit),
+    credit: (commonDir, commit, pathsHash) => attribution.credit(commonDir, commit, pathsHash),
     operations,
+    worktrees,
   })
   void attribution.load()
   void operations.load().then(keys => { for (const key of keys) projects.changedOutside(key) })
+  void worktrees.load().then(keys => { for (const key of keys) projects.changedOutside(key) })
 
   Promise.resolve(ctx.sessionProjections.register(activityProjection)).catch((error: unknown) => {
     ctx.logger.warn('agent-graph: activity projection unavailable:', error)
@@ -75,7 +80,7 @@ export function apply(ctx: HostContext): void {
   route(ctx, 'resolve', async (body, signal) => {
     const sha = (body as { sha?: unknown } | null)?.sha
     if (typeof sha !== 'string' || !/^[0-9a-f]{4,40}$/i.test(sha)) throw new BadRequest('resolve needs a commit id')
-    return { commit: await projects.resolve(sha.toLowerCase(), signal) }
+    return projects.resolve(sha.toLowerCase(), signal)
   })
   route(ctx, 'more', async (body, signal) => {
     const key = (body as { key?: unknown } | null)?.key

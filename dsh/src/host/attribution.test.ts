@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Attribution, type SessionRef } from './attribution.ts'
+import { Attribution, commitFingerprint, type SessionRef } from './attribution.ts'
+import { changedPathsHash } from './changed-paths.ts'
 import type { SessionEvent } from './dsh.ts'
 import { GitRunner } from './git.ts'
 import { readRepo } from './repo.ts'
@@ -98,14 +99,40 @@ test('commits made during a session\'s tool calls are credited to it, and stay s
     assert.equal((await credits())['agent: first, reworded'], 'agent')
     assert.ok(changed.length > 0 && changed.every(commonDir => commonDir === join(repo, '.git')))
 
-    // The record outlives the plugin.
+    // A reword outside any tool call (yours, in an editor): nothing saw it happen, so only the files
+    // it changed tie it to the agent.
+    const commonDir = join(repo, '.git')
+    const pathsHash = (id: string): Promise<string> => changedPathsHash(runner, repo, id, lifetime.signal)
+    git(repo, 'commit', '-q', '--amend', '-m', 'agent: first, reworded by hand')
+    const byHand = (await readRepo(runner, repo, 50, lifetime.signal)).commits.find(c => c.subject === 'agent: first, reworded by hand')
+    assert.ok(byHand !== undefined)
+    assert.equal(attribution.sessionOf(commonDir, byHand), undefined)
+    assert.equal(await attribution.credit(commonDir, byHand, pathsHash), 'agent')
+
+    // Your own commit at the same second, touching other files, stays yours.
+    const second = git(repo, 'log', '-1', '--format=%at', byHand.id).trim()
+    writeFileSync(join(repo, 'yours-same-second.txt'), 'yours\n')
+    git(repo, 'add', '-A')
+    gitWith({ GIT_AUTHOR_DATE: `@${second}`, GIT_COMMITTER_DATE: `@${second}` }, repo, 'commit', '-q', '-m', 'yours: same second')
+    const yours = (await readRepo(runner, repo, 50, lifetime.signal)).commits.find(c => c.subject === 'yours: same second')
+    assert.ok(yours !== undefined)
+    assert.equal(await attribution.credit(commonDir, yours, pathsHash), undefined)
+
+    // The record outlives the plugin, changed paths and all.
     await attribution.save()
     const later = make(lifetime.signal)
     await later.load()
-    const { commits } = await readRepo(runner, repo, 50, lifetime.signal)
-    const reworded = commits.find(c => c.subject === 'agent: first, reworded')
-    assert.ok(reworded !== undefined)
-    assert.equal(later.sessionOf(join(repo, '.git'), reworded), 'agent')
+    assert.equal(await later.credit(commonDir, byHand, pathsHash), 'agent')
+
+    // A record kept before the changed paths were stored still credits by its fingerprint.
+    const known = (await readRepo(runner, repo, 50, lifetime.signal)).commits.find(c => c.subject === 'child: work')
+    assert.ok(known !== undefined)
+    const legacyFile = join(dir, 'home', 'legacy.json')
+    writeFileSync(legacyFile, JSON.stringify({ version: 1, repos: { [commonDir]: { [commitFingerprint(known)]: 'child' } } }))
+    const legacy = new Attribution({ git: async () => runner, file: legacyFile, changed: () => undefined, warn: () => undefined, lifetime: lifetime.signal })
+    await legacy.load()
+    assert.equal(legacy.sessionOf(commonDir, known), 'child')
+    assert.equal(await legacy.credit(commonDir, known, pathsHash), 'child')
   } finally {
     lifetime.abort()
     rmSync(dir, { recursive: true, force: true })

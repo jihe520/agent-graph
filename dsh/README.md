@@ -16,7 +16,7 @@ English below.
 - 等你批准的请求，在行上直接「拒绝」或「允许一次」，不用打开会话。
 - 点会话，右侧分栏打开 dsh 原生的对话界面，graph 保持可见；「在主界面打开」切回 dsh 的会话视图。
 - 标题栏：项目切换和并排、「n 等你 / n 完成 / n 运行中」点一下跳到下一个、按模型筛选、着色方式（按模型 / 按分支）。
-- 定位提交：在标题栏的「定位提交」里粘贴 sha 回车；或者在任意对话里选中一个 sha，在选区上右键，选「在 Agent Graph 中定位」。分支变基过、对话里提到的还是旧 sha 时，会定位到变基后的那个提交并说明。
+- 定位提交：在标题栏的「定位提交」里粘贴 sha 回车；或者在任意对话里选中一个 sha，在选区上右键，选「在 Agent Graph 中定位」。分支变基过、对话里提到的还是旧 sha 时，会定位到变基后的那个提交并说明；变基或 amend 时顺手改过提交信息也一样。
 - 点 worktree 行或提交行聚焦这个分支（连同它的子 agent 所在的分支），其他内容变淡，再点一次取消；Esc 逐级退出：菜单 → 会话 → 聚焦 → 高亮。
 - 图例（选项菜单里打开）说明每种标记、线型和当前着色方式下颜色的含义。
 - git 快捷操作：右键 worktree 行、会话行或带分支标签的提交行，打开这个分支的菜单：提交、推送、合并到 main、变基到 main、移除 worktree、删除分支（没有 worktree 时）。
@@ -25,7 +25,7 @@ English below.
   - 移除 worktree、删除分支、强制推送要再点一次确认。
   - 点击时 host 会重新读一遍仓库再判断，条件变了就不执行并显示新原因；合并或变基冲突会自动 `--abort`，仓库保持原样。执行后提示结果和实际执行的命令。
   - 完成的会话所在 worktree 的第一行带「合并」按钮，已合并的 worktree 带「移除 worktree」按钮，规则同菜单。合并即视为验收，该 worktree 里的会话不再算「完成」。
-  - 你在 graph 上对某个分支做的操作，会出现在这个分支上的会话（含子 agent）的对话里，在输入框上方：比如「你把 fix/login 变基到了最新的 main · 3 分钟前」。worktree 合并或移除后，这里还会说明会话的工作已经结束及原因；移除了 worktree 的会话不再出现在 graph 的「现在」段里。dsh 自己的会话界面和侧边分栏里都能看到，点 × 收起。
+  - 你在 graph 上对某个分支做的操作，会出现在这个分支上的会话（含子 agent）的对话里，在输入框上方：比如「你把 fix/login 变基到了最新的 main · 3 分钟前」。worktree 合并或移除后，这里还会说明会话的工作已经结束及原因；移除了 worktree 的会话不再出现在 graph 的「现在」段里。dsh 自己的会话界面和侧边分栏里都能看到，点 × 收起。worktree 在 graph 之外被移除（比如你手动 `git worktree remove`）也会说明。
 
 dsh 只运行自己的 agent，所以 DESIGN.md 里的「harness」在这里对应会话所用的模型系列（DeepSeek、Claude、GPT、GLM、Kimi、Qwen 等），各有颜色和字母头像。
 
@@ -36,8 +36,9 @@ dsh 只运行自己的 agent，所以 DESIGN.md 里的「harness」在这里对�
 - 不向别处发送数据（推送到你配置的远程仓库除外）。
 - 注册一个会话 projection（`agentGraphActivity`），记录每个会话本轮的开始时间、最近一次工具调用和最后一条回复的首句。
 - 你在 graph 上执行过的 git 操作（时间、分支、worktree、涉及的会话）存在 `$DSH_HOME/agent-graph/operations.json`，每个项目留最近 30 条、两周内的。
-- 定位提交时，如果已加载的历史里没有这个 sha，会在仓库里执行 `git log -1 <sha>^{commit}` 查它是否还在（变基后旧提交只剩对象）。
-- 每次工具调用开始和结束时，在会话所在目录执行 `git rev-parse HEAD`；HEAD 变了再 `git log` 看新提交。提交和会话的对应关系存在 `$DSH_HOME/agent-graph/attribution.json`（默认 `~/.dsh`），每个仓库只留最近 5000 条，按「作者时间 + 作者邮箱 + 标题」记，所以 rebase、cherry-pick、只改提交信息的 amend 之后仍然认得。
+- 每个仓库检出过的 worktree 路径存在 `$DSH_HOME/agent-graph/worktrees.json`，用来认出在 graph 之外被移除的 worktree（它的目录已经不在了）。
+- 定位提交时，如果已加载的历史里没有这个 sha，会在仓库里执行 `git log -1 <sha>^{commit}` 查它是否还在（变基后旧提交只剩对象）；没有 ref 还指向它时，再在所有 ref 的历史里找它变成的那个提交（作者时间和邮箱相同，提交信息或改动过的文件相同）。
+- 每次工具调用开始和结束时，在会话所在目录执行 `git rev-parse HEAD`；HEAD 变了再 `git log` 看新提交。提交和会话的对应关系存在 `$DSH_HOME/agent-graph/attribution.json`（默认 `~/.dsh`），每个仓库只留最近 5000 条，按「作者时间 + 作者邮箱 + 标题」记，并记下它改动过的文件，所以 rebase、cherry-pick、amend 之后仍然认得；在工具调用之外改过提交信息的（reword、amend）按改动过的文件认。
 - 浏览器 localStorage 里存视图偏好和「看过」记录（用来判断「完成」）。
 
 ## 安装
@@ -75,8 +76,8 @@ A DeepSeek Harness plugin that makes the git graph the main view: every session 
 - Adds an **Agent graph** page to the left sidebar and opens it at startup (turn that off in the page's options menu).
 - One graph per git repository behind your workspaces: worktrees with their sessions on top (whatever needs you first), commit history below.
 - Session states: waiting for you, done, running (with the current command), idle. Done sessions show the first sentence of their final reply. Subagents are listed under the session that spawned them.
-- Git operations you run from the graph show above the composer of the sessions working on that branch, in dsh's own conversation view and in the pane; after a merge or a worktree removal they also say the session's work is over. Locating a sha that a rebase replaced finds the commit it became.
-- Commits made by dsh agents are told from yours: agents commit with your git identity, so the Host notes HEAD before and after every tool call and credits new commits to the session (a subagent's to the subagent). They take the session's model color and avatar; click the avatar to open its conversation. The record lives in `$DSH_HOME/agent-graph/attribution.json` and survives rebases.
+- Git operations you run from the graph show above the composer of the sessions working on that branch, in dsh's own conversation view and in the pane; after a merge or a worktree removal (from the graph or by hand) they also say the session's work is over. Locating a sha that a rebase, amend or reword replaced finds the commit it became.
+- Commits made by dsh agents are told from yours: agents commit with your git identity, so the Host notes HEAD before and after every tool call and credits new commits to the session (a subagent's to the subagent). They take the session's model color and avatar; click the avatar to open its conversation. The record lives in `$DSH_HOME/agent-graph/attribution.json` and survives rebases, amends and rewords.
 - Allow or reject a pending request right on the row. Click a session to open dsh's own conversation beside the graph.
 - Status chips jump to the next waiting / done / running session; filter by model; color lanes by model or by branch. Click a worktree or commit row to focus its branch; the legend is in the options menu.
 - Locate a commit: paste its sha into **Find commit**, or select a sha in any conversation, right-click the selection, and choose **Show in Agent graph**.

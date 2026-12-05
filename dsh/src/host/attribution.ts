@@ -10,16 +10,20 @@
  * first; it also takes a commit over from an ancestor that claimed it first (a background subagent).
  *
  * A commit is recorded by its author time, author email and subject, which a rebase, a cherry-pick
- * or an amend that keeps the message carry over, so the record follows a commit when history is
- * rewritten. Kept per repository, newest entries only, in a JSON file under the dsh home.
+ * or an amend that keeps the message carry over, and by the paths it changed, which a reword or an
+ * amend outside a tool call also keep. Kept per repository, newest entries only, in a JSON file
+ * under the dsh home.
  */
 import type { CommitInfo } from '../shared/protocol.ts'
+import { changedPathsHash } from './changed-paths.ts'
 import type { SessionEvent } from './dsh.ts'
 import type { GitRunner } from './git.ts'
 import { JsonFile } from './json-file.ts'
 import { locateRepo } from './repo.ts'
 
-const FILE_VERSION = 1
+const FILE_VERSION = 2
+/** Records from before the changed paths were kept: session ids by fingerprint. */
+const LEGACY_VERSION = 1
 const KEEP_PER_REPO = 5_000
 /** Commits a single tool call can be credited with. */
 const MAX_PER_CALL = 50
@@ -37,6 +41,12 @@ export function fingerprint(authorSeconds: number, email: string, subject: strin
 
 export function commitFingerprint(commit: CommitInfo): string {
   return fingerprint(Math.round(commit.time / 1000), commit.email, commit.subject)
+}
+
+/** A recorded commit: who made it, and the hash of the paths it changed (empty when unknown). */
+interface Credit {
+  session: string
+  pathsHash: string
 }
 
 export interface SessionRef {
@@ -66,8 +76,10 @@ interface CallStart {
 }
 
 export class Attribution {
-  /** commonDir → commit fingerprint → session id, oldest first. */
-  private repos: Record<string, Record<string, string>> = {}
+  /** commonDir → commit fingerprint → credit, oldest first. */
+  private repos: Record<string, Record<string, Credit>> = {}
+  /** commonDir → "author time \x1f email \x1f" → the fingerprints recorded under it. */
+  private byAuthor = new Map<string, Map<string, Set<string>>>()
   private readonly calls = new Map<string, Promise<CallStart | null>>()
   private readonly parents = new Map<string, string>()
   private readonly located = new Map<string, { commonDir: string | null; at: number }>()
@@ -83,12 +95,15 @@ export class Attribution {
   /** Read the record kept by earlier runs. */
   async load(): Promise<void> {
     const raw = await this.store.read() as { version?: unknown; repos?: unknown } | undefined
-    if (raw?.version !== FILE_VERSION || typeof raw.repos !== 'object' || raw.repos === null) return
+    if ((raw?.version !== LEGACY_VERSION && raw?.version !== FILE_VERSION) || typeof raw.repos !== 'object' || raw.repos === null) return
     for (const [commonDir, entries] of Object.entries(raw.repos)) {
       if (typeof entries !== 'object' || entries === null) continue
-      const kept = Object.entries(entries as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-      // What was recorded since this run started is newer.
-      this.repos[commonDir] = { ...Object.fromEntries(kept), ...this.repos[commonDir] }
+      for (const [key, value] of Object.entries(entries as Record<string, unknown>)) {
+        const credit = readCredit(value)
+        // What was recorded since this run started is newer.
+        if (credit === null || this.repos[commonDir]?.[key] !== undefined) continue
+        this.put(commonDir, key, credit)
+      }
       this.options.changed(commonDir)
     }
   }
@@ -100,7 +115,33 @@ export class Attribution {
 
   /** The session that made a commit, if one is known to have. */
   sessionOf(commonDir: string, commit: CommitInfo): string | undefined {
-    return this.repos[commonDir]?.[commitFingerprint(commit)]
+    return this.repos[commonDir]?.[commitFingerprint(commit)]?.session
+  }
+
+  /**
+   * The session that made a commit: its record, or, when its message changed without a tool call
+   * seeing it (a reword or an amend of your own), the record with the same author time, email and
+   * changed paths.
+   * @param pathsHash - reads what a commit changed; asked only when a record could match.
+   */
+  async credit(commonDir: string, commit: CommitInfo, pathsHash: (id: string) => Promise<string>): Promise<string | undefined> {
+    const known = this.sessionOf(commonDir, commit)
+    if (known !== undefined) return known
+    const keys = this.byAuthor.get(commonDir)?.get(authorPrefix(commitFingerprint(commit)))
+    if (keys === undefined || keys.size === 0) return undefined
+    return this.sessionOfPaths(commonDir, commit, await pathsHash(commit.id))
+  }
+
+  /** The record with this author time and email that changed the same files; ambiguous records do not count. */
+  sessionOfPaths(commonDir: string, commit: CommitInfo, pathsHash: string): string | undefined {
+    if (pathsHash === '') return undefined
+    const keys = this.byAuthor.get(commonDir)?.get(authorPrefix(commitFingerprint(commit)))
+    const owners = new Set<string>()
+    for (const key of keys ?? []) {
+      const credit = this.repos[commonDir]?.[key]
+      if (credit?.pathsHash === pathsHash) owners.add(credit.session)
+    }
+    return owners.size === 1 ? [...owners][0] : undefined
   }
 
   /** Follow one event of a session. */
@@ -130,6 +171,31 @@ export class Attribution {
     }
   }
 
+  private put(commonDir: string, key: string, credit: Credit): void {
+    this.drop(commonDir, key)
+    const repo = this.repos[commonDir] ?? {}
+    repo[key] = credit
+    this.repos[commonDir] = repo
+    const authors = this.byAuthor.get(commonDir) ?? new Map<string, Set<string>>()
+    const prefix = authorPrefix(key)
+    const keys = authors.get(prefix) ?? new Set<string>()
+    keys.add(key)
+    authors.set(prefix, keys)
+    this.byAuthor.set(commonDir, authors)
+  }
+
+  private drop(commonDir: string, key: string): void {
+    const repo = this.repos[commonDir]
+    if (repo?.[key] === undefined) return
+    delete repo[key]
+    const authors = this.byAuthor.get(commonDir)
+    const prefix = authorPrefix(key)
+    const keys = authors?.get(prefix)
+    if (keys === undefined) return
+    keys.delete(key)
+    if (keys.size === 0) authors?.delete(prefix)
+  }
+
   private finish(sessionId: string, key: string, at: number): void {
     const start = this.calls.get(key)
     if (start === undefined) return
@@ -148,39 +214,56 @@ export class Attribution {
     const end = head.exitCode === 0 ? head.stdout.trim() : ''
     if (end === '' || end === start.head) return
     const range = start.head === '' ? end : `${start.head}..${end}`
-    const log = await git.run(['log', '--format=%ct%x1f%at%x1f%ae%x1f%s', `--max-count=${String(MAX_PER_CALL)}`, range, '--'], { cwd: start.dir, signal })
+    const log = await git.run(['log', '--format=%H%x1f%ct%x1f%at%x1f%ae%x1f%s', `--max-count=${String(MAX_PER_CALL)}`, range, '--'], { cwd: start.dir, signal })
     if (log.exitCode !== 0) return
     const from = (start.at - SLACK_MS) / 1000
     const to = (endAt + SLACK_MS) / 1000
-    const repo = this.repos[start.commonDir] ?? {}
     let added = 0
     const within = (seconds: number): boolean => seconds >= from && seconds <= to
     for (const line of log.stdout.split('\n')) {
-      const [committed, authored, email, ...subject] = line.split('\x1f')
+      const [id = '', committed, authored, email, ...subject] = line.split('\x1f')
       const authoredAt = Number(authored)
-      if (email === undefined || !within(Number(committed))) continue
+      if (id === '' || email === undefined || !within(Number(committed))) continue
       const key = fingerprint(authoredAt, email, subject.join('\x1f'))
-      let owner: string | undefined = sessionId
+      let owner = sessionId
+      let pathsHash: string | undefined
       if (!within(authoredAt)) {
         // Rewritten during the call (a rebase, a cherry-pick, an amend), so it keeps an older author
         // date: it stays with whoever wrote it. Only a new message needs recording: an amend's.
-        const prefix = fingerprint(authoredAt, email, '')
-        owner = repo[key] === undefined ? Object.entries(repo).findLast(([known]) => known.startsWith(prefix))?.[1] : undefined
-        if (owner === undefined) continue
+        if (this.repos[start.commonDir]?.[key] !== undefined) continue
+        pathsHash = await changedPathsHash(git, start.dir, id, signal)
+        const before = this.rewrittenFrom(start.commonDir, authoredAt, email, pathsHash)
+        if (before === undefined) continue
+        owner = before.credit.session
+        this.drop(start.commonDir, before.key)
       } else {
-        const claimed = repo[key]
+        const claimed = this.repos[start.commonDir]?.[key]?.session
         if (claimed === sessionId || (claimed !== undefined && !this.isAncestor(claimed, sessionId))) continue
       }
-      delete repo[key]
-      repo[key] = owner
+      this.put(start.commonDir, key, { session: owner, pathsHash: pathsHash ?? await changedPathsHash(git, start.dir, id, signal) })
       added++
     }
     if (added === 0) return
-    const keys = Object.keys(repo)
-    for (const key of keys.slice(0, Math.max(0, keys.length - KEEP_PER_REPO))) delete repo[key]
-    this.repos[start.commonDir] = repo
+    const repo = this.repos[start.commonDir] ?? {}
+    for (const key of Object.keys(repo).slice(0, Math.max(0, Object.keys(repo).length - KEEP_PER_REPO))) this.drop(start.commonDir, key)
     this.options.changed(start.commonDir)
     this.store.schedule(() => ({ version: FILE_VERSION, repos: this.repos }))
+  }
+
+  /**
+   * The record a commit rewritten during a call comes from: the one with the same changed paths,
+   * else the last one this author wrote at that time.
+   */
+  private rewrittenFrom(commonDir: string, authorSeconds: number, email: string, pathsHash: string): { key: string; credit: Credit } | undefined {
+    const keys = this.byAuthor.get(commonDir)?.get(fingerprint(authorSeconds, email, ''))
+    let fallback: { key: string; credit: Credit } | undefined
+    for (const key of keys ?? []) {
+      const credit = this.repos[commonDir]?.[key]
+      if (credit === undefined) continue
+      if (pathsHash !== '' && credit.pathsHash === pathsHash) return { key, credit }
+      fallback = { key, credit }
+    }
+    return fallback
   }
 
   /** The repository and HEAD of a directory; null outside a repository. Never throws. */
@@ -216,4 +299,17 @@ export class Attribution {
   save(): Promise<void> {
     return this.store.save()
   }
+}
+
+/** Everything up to the subject of a fingerprint: the author time and email. */
+function authorPrefix(key: string): string {
+  const second = key.indexOf('\x1f', key.indexOf('\x1f') + 1)
+  return second === -1 ? key : key.slice(0, second + 1)
+}
+
+function readCredit(value: unknown): Credit | null {
+  if (typeof value === 'string') return { session: value, pathsHash: '' }
+  if (typeof value !== 'object' || value === null) return null
+  const { session, pathsHash } = value as Partial<Credit>
+  return typeof session === 'string' ? { session, pathsHash: typeof pathsHash === 'string' ? pathsHash : '' } : null
 }

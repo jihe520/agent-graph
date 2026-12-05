@@ -142,6 +142,8 @@ export async function readRepo(git: GitRunner, cwd: string, historyLimit: number
       email: userEmail.exitCode === 0 ? userEmail.stdout.trim() || null : null,
     },
     remotes: remoteOut.stdout.split('\n').map(r => r.trim()).filter(Boolean).sort((a, b) => Number(b === 'origin') - Number(a === 'origin')),
+    // Filled in by the registry, which remembers the worktrees a repository has had (host/worktrees.ts).
+    removedWorktrees: [],
   }
 }
 

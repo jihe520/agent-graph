@@ -4,7 +4,7 @@
  * elsewhere (the notes beside a conversation) only observe: they see what the page last loaded,
  * and load it once themselves if it never was.
  */
-import { API_ROOT, type ActRequest, type ActResponse, type ProjectGraph, type ResolvedCommit, type SnapshotResponse, type WatchResponse } from '../shared/protocol.ts'
+import { API_ROOT, type ActRequest, type ActResponse, type ProjectGraph, type ResolveResponse, type SnapshotResponse, type WatchResponse } from '../shared/protocol.ts'
 import type { Observable } from './dsh.ts'
 
 export interface GraphState {
@@ -18,8 +18,8 @@ export interface GraphStore extends Observable<GraphState> {
   more(key: string): Promise<void>
   /** Run a git quick action; the graph catches up through the watch. */
   act(request: ActRequest): Promise<ActResponse>
-  /** Find a commit object by id in any repository, reachable or not. */
-  resolve(sha: string): Promise<ResolvedCommit | null>
+  /** Find a commit object by id in any repository, reachable or not, and the commit it became when rewritten. */
+  resolve(sha: string): Promise<ResolveResponse>
   /** Follow the state without polling: it changes while the page polls. */
   observe(listener: () => void): () => void
 }
@@ -131,7 +131,7 @@ export function createGraphStore(): GraphStore {
       }
     },
     act: request => call<ActResponse>('act', request),
-    resolve: async sha => (await call<{ commit: ResolvedCommit | null }>('resolve', { sha })).commit,
+    resolve: sha => call<ResolveResponse>('resolve', { sha }),
     async more(key) {
       const { project } = await call<{ project: ProjectGraph | null }>('more', { key })
       if (project === null) return

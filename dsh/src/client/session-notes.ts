@@ -2,11 +2,13 @@
  * What the graph did to a session's branch: its worktree merged or removed (its work is over), and
  * the quick actions run on it. Pure; shown by notes.tsx beside the session's conversation.
  */
-import { isInside, type Operation, type ProjectGraph } from '../shared/protocol.ts'
+import { deepestWorktree, goneWorktreePath } from '../shared/path.ts'
+import type { Operation, ProjectGraph } from '../shared/protocol.ts'
 
 export type SessionStatus =
   | { kind: 'merged'; branch: string; trunk: string; at: number }
-  | { kind: 'removed'; worktree: string; branch: string; at: number }
+  /** `branch` is null when the removal left no record of the branch (it was not done from the graph). */
+  | { kind: 'removed'; worktree: string; branch: string | null; at: number }
 
 export interface SessionNotes {
   /** Its worktree was merged or removed: its work is over. `at` is 0 when the graph did not do it. */
@@ -15,31 +17,46 @@ export interface SessionNotes {
   operations: Operation[]
 }
 
+interface Ended {
+  status: SessionStatus
+  /** The operation that ended it, when the graph did. */
+  cause: Operation | undefined
+}
+
 /**
  * The notes of one session.
  * @param dir - where the session works now.
  */
 export function notesFor(sessionId: string, dir: string | null, projects: readonly ProjectGraph[]): SessionNotes {
-  const all = projects.flatMap(project => project.operations).sort((a, b) => b.at - a.at)
-  let status: SessionStatus | null = null
-  let cause: Operation | undefined
+  const mine = projects
+    .flatMap(project => project.operations)
+    .filter(operation => operation.sessions.includes(sessionId))
+    .sort((a, b) => b.at - a.at)
   if (dir !== null) {
-    let home: { repo: NonNullable<ProjectGraph['repo']>; path: string; branch: string | null } | undefined
     for (const project of projects) {
-      const wt = project.repo?.worktrees.filter(w => isInside(dir, w.path)).sort((a, b) => b.path.length - a.path.length)[0]
-      if (project.repo != null && wt !== undefined) home = { repo: project.repo, path: wt.path, branch: wt.branch }
-      if (home !== undefined) break
-    }
-    if (home !== undefined) {
-      const branch = home.repo.branches.find(b => b.name === home.branch)
-      if (branch?.merged === true) {
-        cause = all.find(op => op.action === 'merge' && op.branch === branch.name)
-        status = { kind: 'merged', branch: branch.name, trunk: home.repo.trunk ?? 'main', at: cause?.at ?? 0 }
-      }
-    } else {
-      cause = all.find(op => op.action === 'remove-worktree' && op.worktree !== null && isInside(dir, op.worktree))
-      if (cause?.worktree != null) status = { kind: 'removed', worktree: cause.worktree, branch: cause.branch, at: cause.at }
+      const ended = endedIn(project, dir)
+      if (ended !== null) return { status: ended.status, operations: mine.filter(operation => operation !== ended.cause) }
     }
   }
-  return { status, operations: all.filter(op => op !== cause && op.sessions.includes(sessionId)) }
+  return { status: null, operations: mine }
+}
+
+/** Why the work of a session in `dir` is over in this project, when it is. */
+function endedIn(project: ProjectGraph, dir: string): Ended | null {
+  const repo = project.repo
+  if (repo === null) return null
+  const operations = project.operations
+  // Its worktree is gone: removed from the graph, or one this repository used to have.
+  const removed = operations.flatMap(operation => operation.action === 'remove-worktree' && operation.worktree !== null ? [operation.worktree] : [])
+  const gone = goneWorktreePath(dir, [...removed, ...repo.removedWorktrees], repo.worktrees)
+  if (gone !== null) {
+    const cause = operations.find(operation => operation.action === 'remove-worktree' && operation.worktree === gone)
+    return { status: { kind: 'removed', worktree: gone, branch: cause?.branch ?? null, at: cause?.at ?? 0 }, cause }
+  }
+  // It is still there, but its branch is merged into the trunk.
+  const worktree = deepestWorktree(dir, repo.worktrees)
+  const branch = repo.branches.find(candidate => candidate.name === worktree?.branch)
+  if (branch?.merged !== true) return null
+  const cause = operations.find(operation => operation.action === 'merge' && operation.branch === branch.name)
+  return { status: { kind: 'merged', branch: branch.name, trunk: repo.trunk ?? 'main', at: cause?.at ?? 0 }, cause }
 }

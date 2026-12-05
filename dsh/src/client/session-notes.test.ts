@@ -13,10 +13,10 @@ const op = (action: Operation['action'], at: number, sessions: string[], worktre
   at, action, branch: 'feat', worktree, trunk: 'main', detail: null, sessions,
 })
 
-function project(worktrees: WorktreeInfo[], branches: BranchInfo[], operations: Operation[]): ProjectGraph {
+function project(worktrees: WorktreeInfo[], branches: BranchInfo[], operations: Operation[], removedWorktrees: string[] = [], key = '/w/main/.git'): ProjectGraph {
   return {
-    key: '/w/main/.git', rev: 1, workspaceIds: ['w'], title: 'main', path: '/w/main', problem: null, operations,
-    repo: { trunk: 'main', worktrees, branches, tags: [], commits: [], more: false, user: { name: null, email: null }, remotes: [] },
+    key, rev: 1, workspaceIds: ['w'], title: 'main', path: '/w/main', problem: null, operations,
+    repo: { trunk: 'main', worktrees, branches, tags: [], commits: [], more: false, user: { name: null, email: null }, remotes: [], removedWorktrees },
   }
 }
 
@@ -43,4 +43,33 @@ test('a session whose worktree was removed has no working directory; one elsewhe
   })
   assert.deepEqual(notesFor('a', '/elsewhere', graph), { status: null, operations: [operations[1]] })
   assert.deepEqual(notesFor('a', null, graph), { status: null, operations: [operations[1]] })
+})
+
+test('a merge in another project does not end a session here', () => {
+  // Both projects have a branch called `feat`; only the other one's was merged from the graph.
+  const other = project([worktree('/o/main', 'main', true)], [branch('main', false), branch('feat', true)], [op('merge', 30, [], '/o/feat')], [], '/o/main/.git')
+  const here = project([worktree('/w/main', 'main', true), worktree('/w/feat', 'feat')], [branch('main', false), branch('feat', true)], [])
+  assert.deepEqual(notesFor('a', '/w/feat', [other, here]).status, { kind: 'merged', branch: 'feat', trunk: 'main', at: 0 })
+})
+
+test('a worktree removed inside another worktree is gone, not part of the outer one', () => {
+  const operations = [op('remove-worktree', 40, [], '/w/main/wt-feat')]
+  const graph = [project([worktree('/w/main', 'main', true)], [branch('main', false), branch('feat', false)], operations)]
+  assert.deepEqual(notesFor('a', '/w/main/wt-feat/src', graph), {
+    status: { kind: 'removed', worktree: '/w/main/wt-feat', branch: 'feat', at: 40 },
+    operations: [],
+  })
+  // Checked out again at the same path: the session works there.
+  const again = [project([worktree('/w/main', 'main', true), worktree('/w/main/wt-feat', 'feat')], [branch('main', false), branch('feat', false)], operations)]
+  assert.deepEqual(notesFor('a', '/w/main/wt-feat/src', again), { status: null, operations: [] })
+})
+
+test('a worktree removed by hand still ends the session, without a branch or a time to show', () => {
+  const graph = [project([worktree('/w/main', 'main', true)], [branch('main', false), branch('feat', false)], [], ['/w/feat'])]
+  assert.deepEqual(notesFor('a', '/w/feat/src', graph), {
+    status: { kind: 'removed', worktree: '/w/feat', branch: null, at: 0 },
+    operations: [],
+  })
+  // A directory that was never a worktree of this repository is left alone.
+  assert.deepEqual(notesFor('a', '/elsewhere', graph), { status: null, operations: [] })
 })

@@ -11,11 +11,14 @@ import { watch as watchFiles, type FSWatcher } from 'node:fs'
 import { access } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { gitActions } from '../shared/actions.ts'
-import { isInside, WATCH_TIMEOUT_MS, type ActRequest, type ActResponse, type CommitInfo, type ProjectGraph, type ProjectProblem, type RanStep, type ResolvedCommit, type WatchResponse } from '../shared/protocol.ts'
+import { isInside, WATCH_TIMEOUT_MS, type ActRequest, type ActResponse, type CommitInfo, type ProjectGraph, type ProjectProblem, type RanStep, type ResolvedCommit, type ResolveResponse, type WatchResponse } from '../shared/protocol.ts'
+import { pickSuccessor } from '../shared/rewrite.ts'
+import { changedPathsHash } from './changed-paths.ts'
 import type { Workspace } from './dsh.ts'
 import type { GitRunner } from './git.ts'
 import type { Operations } from './operations.ts'
 import { locateRepo, readRepo, type RepoLocation } from './repo.ts'
+import type { WorktreeMemory } from './worktrees.ts'
 
 const ACTIVE_MS = 90_000
 const STALE_MS = 10_000
@@ -23,6 +26,8 @@ const TICK_MS = 2_500
 const SETTLE_MS = 350
 const HISTORY_STEP = 300
 const HISTORY_MAX = 3_000
+/** Commits searched for the copy of a rewritten one (shared/rewrite.ts). */
+const REWRITE_SCAN = 20_000
 /** Hooks and remotes can be slow; a write command gets longer than a read. */
 const WRITE_TIMEOUT_MS = 120_000
 
@@ -49,9 +54,11 @@ export interface ProjectsOptions {
   warn: (...args: unknown[]) => void
   lifetime: AbortSignal
   /** The session that made a commit, when one is known to have (host/attribution.ts). */
-  credit?: (commonDir: string, commit: CommitInfo) => string | undefined
+  credit?: (commonDir: string, commit: CommitInfo, pathsHash: (id: string) => Promise<string>) => Promise<string | undefined> | string | undefined
   /** Where the quick actions run here are remembered (host/operations.ts). */
   operations?: Operations
+  /** The worktrees each repository has had (host/worktrees.ts). */
+  worktrees?: WorktreeMemory
 }
 
 export class Projects {
@@ -64,8 +71,9 @@ export class Projects {
   private readonly workspaces: () => readonly Workspace[]
   private readonly warn: (...args: unknown[]) => void
   private readonly lifetime: AbortSignal
-  private readonly credit: (commonDir: string, commit: CommitInfo) => string | undefined
+  private readonly credit: (commonDir: string, commit: CommitInfo, pathsHash: (id: string) => Promise<string>) => Promise<string | undefined> | string | undefined
   private readonly operations: Operations | undefined
+  private readonly worktrees: WorktreeMemory | undefined
 
   constructor(options: ProjectsOptions) {
     this.git = options.git
@@ -74,6 +82,7 @@ export class Projects {
     this.lifetime = options.lifetime
     this.credit = options.credit ?? (() => undefined)
     this.operations = options.operations
+    this.worktrees = options.worktrees
     this.lifetime.addEventListener('abort', () => this.dispose(), { once: true })
   }
 
@@ -161,19 +170,46 @@ export class Projects {
   }
 
   /**
-   * Find a commit object by (a prefix of) its id in any project's repository.
+   * Find a commit object by (a prefix of) its id in any project's repository, and the commit it
+   * became when history was rewritten.
    * @param sha - hexadecimal, already validated: it reaches git as a revision.
    */
-  async resolve(sha: string, signal: AbortSignal): Promise<ResolvedCommit | null> {
+  async resolve(sha: string, signal: AbortSignal): Promise<ResolveResponse> {
     const git = await this.git()
-    if (git === null) return null
+    if (git === null) return { commit: null, successor: null }
     for (const entry of this.entries.values()) {
       if (entry.location === null) continue
-      const found = await git.run(['log', '-1', '--no-walk', '--format=%H%x1f%at%x1f%ae%x1f%s', `${sha}^{commit}`, '--'], { cwd: entry.location.toplevel, signal })
+      const cwd = entry.location.toplevel
+      const found = await git.run(['log', '-1', '--no-walk', '--format=%H%x1f%at%x1f%ae%x1f%s', `${sha}^{commit}`, '--'], { cwd, signal })
       const [id = '', authored = '0', email = '', ...subject] = found.exitCode === 0 ? found.stdout.trim().split('\x1f') : []
-      if (id !== '') return { key: entry.key, id, time: Number(authored) * 1000, email, subject: subject.join('\x1f') }
+      if (id === '') continue
+      const commit: ResolvedCommit = { key: entry.key, id, time: Number(authored) * 1000, email, subject: subject.join('\x1f') }
+      return { commit, successor: await this.successorOf(git, cwd, commit, signal) }
     }
-    return null
+    return { commit: null, successor: null }
+  }
+
+  /**
+   * The copy of a rewritten commit that still exists (shared/rewrite.ts).
+   * @returns null when a ref still reaches the commit (it is found by its id), or when nothing is a copy of it.
+   */
+  private async successorOf(git: GitRunner, cwd: string, origin: ResolvedCommit, signal: AbortSignal): Promise<ResolvedCommit | null> {
+    const reached = await git.run(['for-each-ref', '--contains', origin.id, '--count=1', 'refs/heads', 'refs/remotes', 'refs/tags'], { cwd, signal })
+    if (reached.exitCode !== 0 || reached.stdout.trim() !== '') return null
+    const log = await git.run(['log', '--all', `--max-count=${String(REWRITE_SCAN)}`, '--format=%H%x1f%ct%x1f%at%x1f%ae%x1f%s', '--'], { cwd, signal, maxBytes: 32 * 1024 * 1024 })
+    if (log.exitCode !== 0) return null
+    // The author time and email survive a rewrite; only a handful of commits have both, so reading
+    // what each changed costs next to nothing.
+    const sameAuthor = log.stdout.split('\n').flatMap((line) => {
+      const [id = '', committed = '0', authored = '0', email = '', ...subject] = line.split('\x1f')
+      if (id === '' || email !== origin.email || Number(authored) * 1000 !== origin.time) return []
+      return [{ id, committed: Number(committed) * 1000, time: origin.time, email, subject: subject.join('\x1f'), pathsHash: '' }]
+    })
+    if (sameAuthor.length === 0) return null
+    const pathsHash = (id: string): Promise<string> => changedPathsHash(git, cwd, id, signal)
+    const candidates = await Promise.all(sameAuthor.map(async candidate => ({ ...candidate, pathsHash: await pathsHash(candidate.id) })))
+    const picked = pickSuccessor({ ...origin, pathsHash: await pathsHash(origin.id), committed: 0 }, candidates)
+    return picked === null ? null : { key: origin.key, id: picked.id, time: picked.time, email: picked.email, subject: picked.subject }
   }
 
   /** Agent activity happened in these directories: re-read the projects they belong to, soon. */
@@ -289,12 +325,16 @@ export class Projects {
       const git = await this.git()
       try {
         if (git === null) throw new Error('git is unavailable')
-        const read = await readRepo(git, entry.location.toplevel, entry.historyLimit, this.lifetime)
-        const commits = read.commits.map((commit) => {
-          const session = this.credit(entry.key, commit)
-          return session === undefined ? commit : { ...commit, session }
-        })
-        const repo = { ...read, commits }
+        const cwd = entry.location.toplevel
+        const read = await readRepo(git, cwd, entry.historyLimit, this.lifetime)
+        const pathsHash = (id: string): Promise<string> => changedPathsHash(git, cwd, id, this.lifetime)
+        const commits: CommitInfo[] = []
+        for (const commit of read.commits) {
+          const session = await this.credit(entry.key, commit, pathsHash)
+          commits.push(session === undefined ? commit : { ...commit, session })
+        }
+        const removedWorktrees = await this.worktrees?.observe(entry.key, read.worktrees.map(wt => wt.path)) ?? []
+        const repo = { ...read, commits, removedWorktrees }
         const main = repo.worktrees.find(wt => wt.primary)?.path ?? entry.location.toplevel
         graph = { ...base, title: basename(main), path: main, repo, problem: null }
       } catch (error) {

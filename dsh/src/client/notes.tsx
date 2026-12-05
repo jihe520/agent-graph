@@ -87,7 +87,7 @@ export function NotesDock({ sessionId, useGraph, useSessionList, useDismissed, d
               <strong>{t(shownStatus.kind === 'merged' ? 'note.merged.title' : 'note.removed.title')}</strong>
               {shownStatus.kind === 'merged'
                 ? t('note.merged', { branch: shownStatus.branch, trunk: shownStatus.trunk })
-                : t('note.removed', { worktree: baseName(shownStatus.worktree), branch: shownStatus.branch })}
+                : t(shownStatus.branch === null ? 'note.removed.gone' : 'note.removed', { worktree: baseName(shownStatus.worktree), branch: shownStatus.branch ?? '' })}
               {shownStatus.at > 0 && <span className="ag-note-time">{ago(t, shownStatus.at, now)}</span>}
             </p>
           )}

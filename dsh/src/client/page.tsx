@@ -5,7 +5,7 @@ import type { PendingApproval, RootStandardProps, SelectorHook, Translate } from
 import { elapsed, age, displayPath } from './format.ts'
 import type { GraphState } from './graph-store.ts'
 import { commandLine, type ActionKind, type Note } from '../shared/actions.ts'
-import type { ActRequest, ActResponse, CommitInfo, ProjectGraph, ResolvedCommit } from '../shared/protocol.ts'
+import type { ActRequest, ActResponse, CommitInfo, ProjectGraph } from '../shared/protocol.ts'
 import { buildProject, type AgentState, type AgentView, type ProjectView, type WorktreeView } from './model.ts'
 import { seriesColor, VendorAvatar } from './marks.tsx'
 import { commitIdIn, type LocateRequest } from './locate.tsx'
@@ -148,29 +148,33 @@ export function GraphPage(props: PageProps) {
   }, [pane, actions])
 
   // A commit asked for from a conversation: show its project's full history, then the commit. One a
-  // rebase rewrote is only an object now; its new copy is found by author time, email and subject
-  // (DESIGN.md "变基": references to old commits point to the new ones).
+  // rebase, cherry-pick or amend rewrote is only an object now; the Host says which commit it
+  // became (DESIGN.md "变基": references to old commits point to the new ones).
   useEffect(() => {
     if (locateRequest === null || graph.phase !== 'ready') return
     const { sha, rounds, origin } = locateRequest
-    const found = findCommit(graph.projects, sha) ?? (origin == null ? null : findRewritten(graph.projects, origin))
+    const successor = origin?.successor ?? null
+    const object = origin?.commit ?? null
+    const found = findCommit(graph.projects, sha) ?? (successor === null ? null : findCommit(graph.projects, successor.id))
     if (found === null) {
       if (origin === undefined) {
         actions.locateResolve(sha)
         return
       }
-      const older = graph.projects.filter(project => project.key === origin?.key && project.repo?.more === true)
+      const key = successor?.key ?? object?.key
+      const older = graph.projects.filter(project => project.key === key && project.repo?.more === true)
       if (rounds < 3 && older.length > 0) {
         void Promise.all(older.map(project => actions.more(project.key))).finally(() => actions.locateRetry())
-      } else {
-        setNotice(t(origin === null ? 'locate.unknown' : 'locate.missing', { sha: sha.slice(0, 7) }))
-        actions.locateClear()
+        return
       }
+      if (successor !== null) setNotice(t('locate.rewritten', { sha: sha.slice(0, 7), id: successor.id.slice(0, 7) }))
+      else setNotice(t(object === null ? 'locate.unknown' : 'locate.missing', { sha: sha.slice(0, 7) }))
+      actions.locateClear()
       return
     }
     if (views.length > 1 && prefs.project !== found.project.key) actions.setPrefs({ project: found.project.key })
     highlight(`c:${found.commit.id}`)
-    if (!found.commit.id.startsWith(sha)) setNotice(t('locate.rewritten', { sha: sha.slice(0, 7), id: found.commit.id.slice(0, 7) }))
+    if (successor !== null && found.commit.id === successor.id) setNotice(t('locate.rewritten', { sha: sha.slice(0, 7), id: successor.id.slice(0, 7) }))
     actions.locateClear()
   }, [locateRequest, graph, views.length, prefs.project, actions, t])
 
@@ -456,13 +460,6 @@ function findCommit(projects: readonly ProjectGraph[], sha: string): { project: 
     if (commit !== undefined) return { project, commit }
   }
   return null
-}
-
-/** The copy a rebase, cherry-pick or amend made of a commit: same author time, email and subject. */
-function findRewritten(projects: readonly ProjectGraph[], origin: ResolvedCommit): { project: ProjectGraph; commit: CommitInfo } | null {
-  const project = projects.find(candidate => candidate.key === origin.key)
-  const commit = project?.repo?.commits.find(c => c.id !== origin.id && c.time === origin.time && c.email === origin.email && c.subject === origin.subject)
-  return project === undefined || commit === undefined ? null : { project, commit }
 }
 
 function findAgent(views: readonly ProjectView[], sessionId: string): Located | null {

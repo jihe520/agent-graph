@@ -3,7 +3,7 @@
  * placed on the worktree it works in, with its state, model family, and current step.
  * Pure: the page recomputes it whenever an input changes.
  */
-import { basename } from '../shared/path.ts'
+import { basename, goneWorktreePath } from '../shared/path.ts'
 import { isInside, type BranchInfo, type ChangeStat, type CommitInfo, type ProjectGraph, type ProjectProblem, type RepoGraph } from '../shared/protocol.ts'
 import type { PendingInteraction, SessionStatusSnapshot, SessionSummary, WorkspaceSnapshot } from './dsh.ts'
 import type { SeenState } from './seen.ts'
@@ -178,6 +178,13 @@ export function buildProject(project: ProjectGraph, inputs: ModelInputs): Projec
   const byDepth = [...worktrees].sort((a, b) => b.path.length - a.path.length)
   const primary = worktrees.find(wt => wt.primary) ?? worktrees[0]
 
+  // Worktrees that are gone (removed from the graph, or by hand): the sessions that worked in them
+  // have ended (DESIGN.md "移除 worktree").
+  const gone = [
+    ...project.operations.flatMap(op => op.action === 'remove-worktree' && op.worktree !== null ? [op.worktree] : []),
+    ...(repo?.removedWorktrees ?? []),
+  ]
+
   const children = new Map<string, SessionSummary[]>()
   for (const summary of Object.values(inputs.sessions)) {
     if (summary.parentId === undefined || archived.has(summary.id)) continue
@@ -186,16 +193,17 @@ export function buildProject(project: ProjectGraph, inputs: ModelInputs): Projec
   /** Descendants of one agent, depth first: what is at work or just finished. */
   const subagentsOf = (parentId: string, parentHome: WorktreeView, depth: number): SubagentView[] => {
     if (depth > SUB_DEPTH) return []
-    const list: SubagentView[] = (children.get(parentId) ?? []).map((summary) => {
+    const list: SubagentView[] = (children.get(parentId) ?? []).flatMap((summary) => {
       const dir = sessionDir(summary)
+      if (dir !== null && goneWorktreePath(dir, gone, worktrees) !== null) return []
       const home = dir === null ? undefined : byDepth.find(wt => isInside(dir, wt.path))
-      return {
+      return [{
         ...agentView(summary, inputs),
         parentId,
         depth,
         label: summary.projectionValues?.subagent?.label ?? summary.displayTitle,
         elsewhere: home === undefined || home === parentHome ? null : { lane: home.lane, name: home.name, branch: home.branch?.name ?? null },
-      }
+      }]
     })
     return list
       .filter(sub => sub.state !== 'idle' || inputs.now - (sub.lastEnd?.at ?? sub.updatedAt) < SUB_WINDOW_MS)
@@ -204,13 +212,11 @@ export function buildProject(project: ProjectGraph, inputs: ModelInputs): Projec
       .flatMap(sub => [sub, ...subagentsOf(sub.id, parentHome, depth + 1)])
   }
 
-  // Worktrees removed from the graph: the sessions that worked in them have ended (DESIGN.md "移除 worktree").
-  const removed = project.operations.flatMap(op => op.action === 'remove-worktree' && op.worktree !== null ? [op.worktree] : [])
   for (const summary of Object.values(inputs.sessions)) {
     if (summary.origin === 'subagent' || summary.parentId !== undefined || summary.blank || archived.has(summary.id)) continue
     const dir = sessionDir(summary)
+    if (dir !== null && goneWorktreePath(dir, gone, worktrees) !== null) continue
     let home = dir === null ? undefined : byDepth.find(wt => isInside(dir, wt.path))
-    if (home === undefined && dir !== null && removed.some(path => isInside(dir, path))) continue
     if (home === undefined && members.has(summary.id)) home = primary
     if (home === undefined) continue
     home.agents.push({ ...agentView(summary, inputs), subagents: subagentsOf(summary.id, home, 1) })

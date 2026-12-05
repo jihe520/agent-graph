@@ -55,6 +55,11 @@ export interface RepoGraph {
   user: { name: string | null; email: string | null }
   /** Configured remotes, `origin` first when present. */
   remotes: string[]
+  /**
+   * Worktree paths this repository used to have checked out whose directory is gone (removed from
+   * the graph or by hand): the sessions that worked in them have ended.
+   */
+  removedWorktrees: string[]
 }
 
 export interface WorktreeInfo {
@@ -138,6 +143,17 @@ export interface ResolvedCommit {
   time: number
   email: string
   subject: string
+}
+
+/** What the Host found for a commit id the loaded history does not have. */
+export interface ResolveResponse {
+  /** The commit object, in the project whose repository has it; null when none has it. */
+  commit: ResolvedCommit | null
+  /**
+   * The commit it became when history was rewritten (rebase, amend, cherry-pick), when no ref
+   * reaches the old one any more; null otherwise.
+   */
+  successor: ResolvedCommit | null
 }
 
 export interface SnapshotResponse {

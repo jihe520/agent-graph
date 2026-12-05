@@ -23,6 +23,7 @@ function repo(patch: Partial<RepoGraph> = {}): RepoGraph {
     more: false,
     user: { name: null, email: null },
     remotes: ['origin'],
+    removedWorktrees: [],
     ...patch,
   }
 }
