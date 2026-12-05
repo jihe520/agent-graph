@@ -11,7 +11,7 @@ import { watch as watchFiles, type FSWatcher } from 'node:fs'
 import { access } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { gitActions } from '../shared/actions.ts'
-import { isInside, WATCH_TIMEOUT_MS, type ActRequest, type ActResponse, type ProjectGraph, type ProjectProblem, type RanStep, type WatchResponse } from '../shared/protocol.ts'
+import { isInside, WATCH_TIMEOUT_MS, type ActRequest, type ActResponse, type CommitInfo, type ProjectGraph, type ProjectProblem, type RanStep, type WatchResponse } from '../shared/protocol.ts'
 import type { Workspace } from './dsh.ts'
 import type { GitRunner } from './git.ts'
 import { locateRepo, readRepo, type RepoLocation } from './repo.ts'
@@ -52,17 +52,21 @@ export class Projects {
   private readonly workspaces: () => readonly Workspace[]
   private readonly warn: (...args: unknown[]) => void
   private readonly lifetime: AbortSignal
+  private readonly credit: (commonDir: string, commit: CommitInfo) => string | undefined
 
+  /** @param credit - the session that made a commit, when one is known to have (host/attribution.ts). */
   constructor(
     git: () => Promise<GitRunner | null>,
     workspaces: () => readonly Workspace[],
     warn: (...args: unknown[]) => void,
     lifetime: AbortSignal,
+    credit: (commonDir: string, commit: CommitInfo) => string | undefined = () => undefined,
   ) {
     this.git = git
     this.workspaces = workspaces
     this.warn = warn
     this.lifetime = lifetime
+    this.credit = credit
     lifetime.addEventListener('abort', () => this.dispose(), { once: true })
   }
 
@@ -146,6 +150,14 @@ export class Projects {
       const roots = [...entry.workspaces.map(ws => ws.path), ...(entry.graph?.repo?.worktrees.map(wt => wt.path) ?? [])]
       if (dirs.some(dir => roots.some(root => isInside(dir, root)))) this.soon(entry)
     }
+  }
+
+  /** Commits of a repository were credited to a session: re-read it, now if a page is watching. */
+  credited(commonDir: string): void {
+    const entry = this.entries.get(commonDir)
+    if (entry === undefined) return
+    if (Date.now() - this.activeAt > ACTIVE_MS) entry.dirty = true
+    else this.soon(entry)
   }
 
   private graphs(): ProjectGraph[] {
@@ -244,7 +256,12 @@ export class Projects {
       const git = await this.git()
       try {
         if (git === null) throw new Error('git is unavailable')
-        const repo = await readRepo(git, entry.location.toplevel, entry.historyLimit, this.lifetime)
+        const read = await readRepo(git, entry.location.toplevel, entry.historyLimit, this.lifetime)
+        const commits = read.commits.map((commit) => {
+          const session = this.credit(entry.key, commit)
+          return session === undefined ? commit : { ...commit, session }
+        })
+        const repo = { ...read, commits }
         const main = repo.worktrees.find(wt => wt.primary)?.path ?? entry.location.toplevel
         graph = { ...base, title: basename(main), path: main, repo, problem: null }
       } catch (error) {

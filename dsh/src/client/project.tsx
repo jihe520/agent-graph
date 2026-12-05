@@ -8,7 +8,7 @@ import { age, displayPath, elapsed, shortSha } from './format.ts'
 import { edgesOf, laneX, layoutProject, PAD, LANE_W, ROW_H, type AgentRow, type CommitRow, type Layout, type SubRow, type WorktreeRow } from './layout.ts'
 import { AgentBead, CommitDot, FolderIcon, RepoIcon, seriesColor, SubagentDot, VendorAvatar, WorktreeMark } from './marks.tsx'
 import { actionsFor, noteText } from './menu.tsx'
-import type { AgentView, ProjectView, WorktreeView } from './model.ts'
+import type { AgentView, CommitAuthor, ProjectView, WorktreeView } from './model.ts'
 import type { Prefs } from './prefs.ts'
 import { UNKNOWN_VENDOR, vendorOf, type Vendor } from './vendor.ts'
 
@@ -198,6 +198,7 @@ function useLaneColors(view: ProjectView, layout: Layout, prefs: Prefs): LaneCol
     }
     const user = view.repo?.user
     const author = (commit: CommitInfo): Vendor | 'you' | 'other' => {
+      if (commit.session !== undefined) return view.authors.get(commit.session)?.vendor ?? UNKNOWN_VENDOR
       for (const coAuthor of commit.coAuthors) {
         const vendor = vendorOf({ provider: '', model: coAuthor })
         if (vendor !== UNKNOWN_VENDOR && !vendor.id.startsWith('other:')) return vendor
@@ -491,6 +492,7 @@ function CommitLine({ row, style, t, now, view, colors, flash, actions, extra }:
   // A deleted branch keeps its name on its newest commit, dimmed.
   const gone = isSyntheticLane(commit.lane) && !commit.lane.startsWith('~HEAD@') && view.commits.find(c => c.lane === commit.lane) === commit
   const who = colors.author(commit)
+  const by = commit.session === undefined ? undefined : view.authors.get(commit.session)
   return (
     <div
       className={`ag-row ag-row-commit${flash ? ' is-flash' : ''}${extra}`} style={style} data-row={row.key}
@@ -510,15 +512,36 @@ function CommitLine({ row, style, t, now, view, colors, flash, actions, extra }:
       <span className="ag-subject" title={commit.subject}>{commit.subject}</span>
       <span className="ag-spacer" />
       <span className="ag-meta">
-        {who === 'you'
-          ? <span className="ag-avatar is-you" title={commit.author}>{t('commit.you').slice(0, 1)}</span>
-          : who === 'other'
-            ? <span className="ag-avatar is-other" title={commit.author}>{commit.author.slice(0, 1).toUpperCase()}</span>
-            : <span title={commit.coAuthors.join(', ')}><VendorAvatar vendor={who} /></span>}
+        {by !== undefined
+          ? <CommitBy by={by} t={t} actions={actions} />
+          : who === 'you'
+            ? <span className="ag-avatar is-you" title={commit.author}>{t('commit.you').slice(0, 1)}</span>
+            : who === 'other'
+              ? <span className="ag-avatar is-other" title={commit.author}>{commit.author.slice(0, 1).toUpperCase()}</span>
+              : <span title={commit.coAuthors.join(', ')}><VendorAvatar vendor={who} /></span>}
         <span className="ag-time">{age(t, commit.time, now)}</span>
         <span className="ag-sha" title={commit.id}>{shortSha(commit.id)}</span>
       </span>
     </div>
+  )
+}
+
+/** The session that made a commit: its avatar, and a subagent's name (DESIGN.md "提交行"); opens its conversation. */
+function CommitBy({ by, t, actions }: { by: CommitAuthor; t: Translate; actions: ProjectActions }) {
+  const content = (
+    <>
+      {by.label !== null && <span className="ag-commit-by-name">{by.label}</span>}
+      <VendorAvatar vendor={by.vendor} />
+    </>
+  )
+  if (by.title === null) return <span className="ag-commit-by" title={t('commit.byGone')}>{content}</span>
+  return (
+    <button
+      type="button" className="ag-commit-by" title={t('commit.by', { title: by.title, model: by.vendor.name })}
+      onClick={(event) => { event.stopPropagation(); actions.openAgent(by.id) }}
+    >
+      {content}
+    </button>
   )
 }
 

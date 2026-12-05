@@ -618,6 +618,27 @@ html[data-platform='darwin'] .ag-head {
 .ag-avatar.is-you { color: var(--dsw-alias-bg-base); background: var(--ag-human); }
 .ag-avatar.is-other { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-active); }
 
+.ag-commit-by {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 160px;
+  padding: 1px 2px 1px 6px;
+  margin: -1px -2px -1px 0;
+  border-radius: 999px;
+  font: inherit;
+  color: var(--dsw-alias-label-secondary);
+  background: none;
+  border: 0;
+}
+
+span.ag-commit-by { padding-left: 0; }
+button.ag-commit-by { cursor: pointer; }
+button.ag-commit-by:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.ag-root button.ag-commit-by:focus-visible { outline-offset: 1px; }
+.ag-commit-by-name { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+
 .ag-more {
   display: block;
   margin: 8px 0 0;

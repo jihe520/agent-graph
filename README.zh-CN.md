@@ -55,7 +55,7 @@ agent 会先调研你的 ADE，交给你概念映射和实施计划，确认后�
 
 ## DeepSeek Harness 插件
 
-[dsh/](dsh/) 以普通插件的形式把 Agent Graph 带进 DeepSeek Harness（dsh 0.2.2-rc.5 或更高的 0.2.x），不需要 fork。它读取每个 workspace 背后的 git 仓库，把每个 dsh 会话放到它所在的 worktree 上；在 graph 上可以直接批准或拒绝请求，点会话在旁边打开对话。dsh 只运行自己的 agent，所以 harness 这个维度换成了会话所用的模型系列。右键菜单可以按 DESIGN.md 的规则做 git 快捷操作（提交、推送、合并、变基、移除 worktree、删除分支）。安装方法见 [dsh/README.md](dsh/README.md)。
+[dsh/](dsh/) 以普通插件的形式把 Agent Graph 带进 DeepSeek Harness（dsh 0.2.2-rc.5 或更高的 0.2.x），不需要 fork。它读取每个 workspace 背后的 git 仓库，把每个 dsh 会话放到它所在的 worktree 上；在 graph 上可以直接批准或拒绝请求，点会话在旁边打开对话。dsh 只运行自己的 agent，所以 harness 这个维度换成了会话所用的模型系列。右键菜单可以按 DESIGN.md 的规则做 git 快捷操作（提交、推送、合并、变基、移除 worktree、删除分支）。dsh 的 agent 用你的 git 身份提交，插件在每次工具调用前后看 HEAD 的变化，把 agent 做的提交和你的区分开。安装方法见 [dsh/README.md](dsh/README.md)。
 
 ## 适配不同的 ADE
 
@@ -75,7 +75,7 @@ agent 会先调研你的 ADE，交给你概念映射和实施计划，确认后�
 ## 现状
 
 - 处在探索阶段，设计标准和提示词都还会改。下一步是在 t3code 上跑通提示词，再根据结果修订
-- [dsh/](dsh/) 里的 DeepSeek Harness 插件已经做了 graph、会话分栏、就地批准和 git 快捷操作；接下来是子 agent 行、聚焦和图例
+- [dsh/](dsh/) 里的 DeepSeek Harness 插件已经做了 graph、会话分栏、就地批准、git 快捷操作、子 agent 行、聚焦、图例，以及认出 dsh agent 自己做的提交；还没做的是对话里的提交直接可点、git 操作回写到相关 agent 的对话
 - 原型里的数据和实时变化都是模拟的；顶栏的「实时」「重置」只服务于原型，不属于交互模型
 - 不做的事：替代 git 客户端（看 diff、解决冲突），重写会话界面（直接复用宿主的）
 

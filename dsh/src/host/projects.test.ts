@@ -1,36 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { SubprocessRuntime } from './dsh.ts'
 import { GitRunner } from './git.ts'
+import { git, subprocess } from './testing.ts'
 import { Projects } from './projects.ts'
-
-const subprocess: SubprocessRuntime = {
-  resolveExecutable: async () => 'git',
-  spawn(spec) {
-    const env: Record<string, string> = {}
-    for (const [key, value] of Object.entries({ ...process.env, ...spec.env })) if (value !== undefined) env[key] = value
-    const child = spawn(spec.argv[0] as string, spec.argv.slice(1), { cwd: spec.cwd, env, signal: spec.signal })
-    let stdout = ''
-    let stderr = ''
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString() })
-    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString() })
-    return {
-      stdout: undefined,
-      collected: { stdout: { readFrom: () => ({ text: stdout, lossy: false }) }, stderr: { readFrom: () => ({ text: stderr }) } },
-      done: new Promise(resolve => child.on('close', (exitCode, signal) => resolve({ exitCode, signal }))),
-    }
-  },
-}
-
-const identity = { GIT_AUTHOR_NAME: 'You', GIT_AUTHOR_EMAIL: 'you@example.com', GIT_COMMITTER_NAME: 'You', GIT_COMMITTER_EMAIL: 'you@example.com' }
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...identity } })
-}
 
 test('quick actions re-check the repository, run through git, and leave it clean when a merge fails', async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agent-graph-act-')))

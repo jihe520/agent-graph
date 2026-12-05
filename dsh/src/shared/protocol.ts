@@ -119,6 +119,8 @@ export interface CommitInfo {
    * longer exists, a synthetic key starting with `~` (a character git forbids in branch names).
    */
   lane: string
+  /** The dsh session that made it, when the Host saw that happen (see host/attribution.ts). */
+  session?: string
 }
 
 export interface SnapshotResponse {

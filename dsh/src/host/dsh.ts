@@ -62,7 +62,7 @@ export interface SubprocessHandle {
 
 export interface HostSession {
   readonly id: string
-  readonly header: { readonly cwd: string; readonly origin?: string }
+  readonly header: { readonly cwd?: string; readonly origin?: string; readonly parentSession?: string }
 }
 
 export interface SessionEvent {

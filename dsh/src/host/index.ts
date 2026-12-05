@@ -6,11 +6,14 @@
  *       POST /api/agent-graph/more { key }          load older history for one project
  *       POST /api/agent-graph/act { key, action, … } run a git quick action the owner clicked (re-checked first)
  *   - Registers the `agentGraphActivity` session projection (current step of every session).
+ *   - Notes which session made which commit (host/attribution.ts), so agents' commits are told from yours.
  * Only `act` writes to a repository, and only the command the owner chose in the graph's menu,
  * through dsh's subprocess service like every other git command here.
  */
+import { join } from 'node:path'
 import { API_ROOT, type ActRequest } from '../shared/protocol.ts'
 import { activityProjection } from './activity.ts'
+import { Attribution, dshHome } from './attribution.ts'
 import type { HostContext, HostSession } from './dsh.ts'
 import { GitRunner, resolveGit } from './git.ts'
 import { Projects } from './projects.ts'
@@ -30,14 +33,28 @@ export function apply(ctx: HostContext): void {
     })
     return runner
   }
-  const projects = new Projects(git, () => ctx.workspaceRegistry.list(), (...args) => ctx.logger.warn(...args), lifetime.signal)
+  const warn = (...args: unknown[]): void => ctx.logger.warn(...args)
+  const attribution = new Attribution({
+    git,
+    file: join(dshHome(), 'agent-graph', 'attribution.json'),
+    changed: commonDir => projects.credited(commonDir),
+    warn,
+    lifetime: lifetime.signal,
+  })
+  const projects = new Projects(git, () => ctx.workspaceRegistry.list(), warn, lifetime.signal,
+    (commonDir, commit) => attribution.sessionOf(commonDir, commit))
+  void attribution.load()
 
   Promise.resolve(ctx.sessionProjections.register(activityProjection)).catch((error: unknown) => {
     ctx.logger.warn('agent-graph: activity projection unavailable:', error)
   })
 
   ctx.on('session/event', (session, event) => {
-    if (event.type === 'tool/result' || event.type === 'turn/end') projects.activity(sessionDirs(ctx, session))
+    if (event.type !== 'tool/call' && event.type !== 'tool/result' && event.type !== 'turn/end') return
+    const dirs = sessionDirs(ctx, session)
+    if (event.type !== 'tool/call') projects.activity(dirs)
+    const dir = dirs.at(-1)
+    if (dir !== undefined) attribution.observe({ id: session.id, parent: session.header.parentSession, dir }, event)
   })
 
   route(ctx, 'snapshot', async (_body, signal) => ({ projects: await projects.snapshot(signal) }))
@@ -80,10 +97,10 @@ function json(status: number, value: unknown): Response {
   return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
 }
 
-/** Where a session works: the directory it was started in, and the one it is in now (a worktree it entered). */
+/** Where a session works: the directory it was started in, then the one it is in now (a worktree it entered). */
 function sessionDirs(ctx: HostContext, session: HostSession): string[] {
-  const dirs = [session.header.cwd]
-  const workingDirectory = ctx.get('workingDirectory') as { get(session: HostSession): string } | undefined
+  const dirs = session.header.cwd === undefined ? [] : [session.header.cwd]
+  const workingDirectory = ctx.get('workingDirectory') as { get(session: HostSession): string | undefined } | undefined
   try {
     const current = workingDirectory?.get(session)
     if (current !== undefined && current !== dirs[0]) dirs.push(current)

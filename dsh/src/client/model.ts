@@ -7,7 +7,7 @@ import { basename } from '../shared/path.ts'
 import { isInside, type BranchInfo, type ChangeStat, type CommitInfo, type ProjectGraph, type ProjectProblem, type RepoGraph } from '../shared/protocol.ts'
 import type { PendingInteraction, SessionStatusSnapshot, SessionSummary, WorkspaceSnapshot } from './dsh.ts'
 import type { SeenState } from './seen.ts'
-import { modelLabel, sessionModel, vendorOf, type Vendor } from './vendor.ts'
+import { modelLabel, sessionModel, UNKNOWN_VENDOR, vendorOf, type Vendor } from './vendor.ts'
 
 export type AgentState = 'waiting' | 'done' | 'running' | 'idle'
 
@@ -72,6 +72,16 @@ export interface WorktreeView {
   rank: number
 }
 
+/** The session a commit was credited to (DESIGN.md "提交是谁写的": the host's record first). */
+export interface CommitAuthor {
+  id: string
+  /** Null when the session is no longer listed. */
+  title: string | null
+  vendor: Vendor
+  /** The name its parent gave it, for a subagent. */
+  label: string | null
+}
+
 export interface ProjectView {
   key: string
   title: string
@@ -86,6 +96,8 @@ export interface ProjectView {
   tags: Map<string, string[]>
   /** Worktree directory name, by the branch checked out in it. */
   checkedOut: Map<string, string>
+  /** Sessions commits were credited to, by session id. */
+  authors: Map<string, CommitAuthor>
   counts: Record<AgentState, number>
 }
 
@@ -239,6 +251,17 @@ export function buildProject(project: ProjectGraph, inputs: ModelInputs): Projec
   }
   const tags = new Map<string, string[]>()
   for (const tag of repo?.tags ?? []) tags.set(tag.target, [...tags.get(tag.target) ?? [], tag.name])
+  const authors = new Map<string, CommitAuthor>()
+  for (const commit of repo?.commits ?? []) {
+    if (commit.session === undefined || authors.has(commit.session)) continue
+    const summary = inputs.sessions[commit.session]
+    authors.set(commit.session, {
+      id: commit.session,
+      title: summary?.displayTitle ?? null,
+      vendor: summary === undefined ? UNKNOWN_VENDOR : vendorOf(sessionModel(summary)),
+      label: summary?.parentId === undefined ? null : summary.projectionValues?.subagent?.label ?? summary.displayTitle,
+    })
+  }
 
   return {
     key: project.key,
@@ -252,6 +275,7 @@ export function buildProject(project: ProjectGraph, inputs: ModelInputs): Projec
     branchTips,
     tags,
     checkedOut,
+    authors,
     counts,
   }
 }

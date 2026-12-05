@@ -57,7 +57,7 @@ If you just want to see it, open the [live demo](https://jihe520.github.io/agent
 
 ## DeepSeek Harness plugin
 
-[dsh/](dsh/) brings Agent Graph to DeepSeek Harness (dsh 0.2.2-rc.5 or a later 0.2.x) as an ordinary plugin, no fork needed. It reads the git repository behind each workspace and places every dsh session on the worktree it works in; you can approve or reject requests on the graph and open a conversation beside it. dsh runs only its own agent, so the harness dimension becomes the model family a session runs on. A right-click menu runs the git quick actions (commit, push, merge, rebase, remove worktree, delete branch) under the rules in DESIGN.md. See [dsh/README.md](dsh/README.md) to install it.
+[dsh/](dsh/) brings Agent Graph to DeepSeek Harness (dsh 0.2.2-rc.5 or a later 0.2.x) as an ordinary plugin, no fork needed. It reads the git repository behind each workspace and places every dsh session on the worktree it works in; you can approve or reject requests on the graph and open a conversation beside it. dsh runs only its own agent, so the harness dimension becomes the model family a session runs on. A right-click menu runs the git quick actions (commit, push, merge, rebase, remove worktree, delete branch) under the rules in DESIGN.md. dsh agents commit with your git identity, so the plugin watches HEAD around every tool call to tell their commits from yours. See [dsh/README.md](dsh/README.md) to install it.
 
 ## Adapting to different ADEs
 
@@ -77,7 +77,7 @@ When the host is missing a capability (no worktrees, no subagents, only one harn
 ## Status
 
 - Still exploratory: both the design spec and the prompt will change. The next step is to get the prompt working end to end on t3code, then revise based on the results.
-- The DeepSeek Harness plugin in [dsh/](dsh/) covers the graph, the conversation pane, in-place approvals, and git quick actions; subagent rows, focus, and a legend come next.
+- The DeepSeek Harness plugin in [dsh/](dsh/) covers the graph, the conversation pane, in-place approvals, git quick actions, subagent rows, focus, the legend, and telling dsh agents' commits from yours. Not yet: clickable commits inside conversations, and git operations reported back into the related agent's conversation.
 - All data and live updates in the prototype are simulated. The 实时 (Live) and 重置 (Reset) controls in the top bar exist only for the prototype and are not part of the interaction model.
 - Out of scope: replacing your git client (viewing diffs, resolving conflicts) and rewriting the session UI (the host's existing one is reused).
 
