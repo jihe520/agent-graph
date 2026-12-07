@@ -53,7 +53,7 @@ pnpm build
 dsh plugin --profile web add ./     # 或者在 dsh 的「插件 → 添加插件」里选这个目录
 ```
 
-移除：`dsh plugin --profile web remove dsh-agent-graph`。
+移除：`dsh plugin --profile web remove @jihe520/dsh-agent-graph`。
 
 ## 还没做
 

@@ -2,4 +2,4 @@
 # package.json declares dsh.client, the browser plugin from "./client".
 - insert:
     - id: agent-graph
-      name: dsh-agent-graph
+      name: '@jihe520/dsh-agent-graph'

@@ -1,5 +1,5 @@
 {
-  "name": "dsh-agent-graph",
+  "name": "@jihe520/dsh-agent-graph",
   "version": "0.1.0",
   "description": "Agent Graph for DeepSeek Harness: a git graph main view with every agent session placed on the worktree it works in.",
   "license": "MIT",
@@ -37,8 +37,12 @@
   "scripts": {
     "build": "node build.mjs",
     "dev": "node build.mjs --watch",
+    "prepare": "node build.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test --experimental-strip-types \"src/**/*.test.ts\""
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
