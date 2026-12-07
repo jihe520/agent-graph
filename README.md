@@ -8,13 +8,14 @@ An interaction design exploration: making the git graph, instead of the session,
 
 https://github.com/user-attachments/assets/123cfb00-07ef-4b2b-b531-33635909f158
 
-This repository is not an app and contains no implementation you can install, just three things:
+This repository is mostly not an app. It holds a design, a prompt, a prototype, and one implementation you can install:
 
 | File | Contents |
 | --- | --- |
 | [DESIGN.md](DESIGN.md) | Design spec: interaction model, visual encoding, rules for git operations, adaptation guidelines |
 | [PROMPT.md](PROMPT.md) | Implementation prompt: has an agent build this interaction model into your ADE, whatever the ADE or tech stack |
 | [index.html](index.html) | Reference prototype: a single file that demos every interaction with sample data; open it directly in a browser |
+| [dsh/](dsh/) | A plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) that implements the model on real repositories and sessions |
 
 DESIGN.md, PROMPT.md, and the prototype's UI are written in Chinese. Agents read them without trouble, and the prompt tells the agent to write UI text in your ADE's own language.
 
@@ -54,6 +55,10 @@ The agent first studies your ADE and gives you a concept mapping and an implemen
 
 If you just want to see it, open the [live demo](https://jihe520.github.io/agent-graph/) or open index.html in a browser.
 
+## DeepSeek Harness plugin
+
+[dsh/](dsh/) brings Agent Graph to DeepSeek Harness (dsh 0.2.2-rc.5 or a later 0.2.x) as an ordinary plugin, no fork needed. It reads the git repository behind each workspace and places every dsh session on the worktree it works in; you can approve or reject requests on the graph and open a conversation beside it. dsh runs only its own agent, so the harness dimension becomes the model family a session runs on. A right-click menu runs the git quick actions (commit, push, merge, rebase, remove worktree, delete branch) under the rules in DESIGN.md. dsh agents commit with your git identity, so the plugin watches HEAD around every tool call to tell their commits from yours. See [dsh/README.md](dsh/README.md) to install it.
+
 ## Adapting to different ADEs
 
 The prompt doesn't assume the host's tech stack or terminology. Instead, it has the agent map the concepts first:
@@ -72,6 +77,7 @@ When the host is missing a capability (no worktrees, no subagents, only one harn
 ## Status
 
 - Still exploratory: both the design spec and the prompt will change. The next step is to get the prompt working end to end on t3code, then revise based on the results.
+- The DeepSeek Harness plugin in [dsh/](dsh/) covers the graph, the conversation pane, in-place approvals, git quick actions, subagent rows, focus, the legend, and telling dsh agents' commits from yours. Git operations you run from the graph show beside the related agents' conversations, and locating a rebased-away sha finds its new copy. Not yet possible as a plugin: clickable commits inside conversations, and truly read-only sessions after a merge.
 - All data and live updates in the prototype are simulated. The 实时 (Live) and 重置 (Reset) controls in the top bar exist only for the prototype and are not part of the interaction model.
 - Out of scope: replacing your git client (viewing diffs, resolving conflicts) and rewriting the session UI (the host's existing one is reused).
 
